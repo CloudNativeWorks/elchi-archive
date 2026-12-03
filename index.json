@@ -512,6 +512,34 @@
   ],
   "elchi_ai_gateway_releases": [
     {
+      "version": "v0.2.0",
+      "date": "2026-12-03T08:36:10Z",
+      "extproc_version": "v1.3.0",
+      "files": [
+        {
+          "name": "elchi-ai-gateway-linux-amd64",
+          "type": "binary",
+          "description": "elchi-ai-gateway supervisor (manages the Agent Router ext_proc) with extproc v1.3.0",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.2.0/elchi-ai-gateway-linux-amd64",
+          "sha256": "c04bd1238875e816a3529fbfce8ab2c6a94daf91c6542e5220d7d4c920fdc2bb"
+        },
+        {
+          "name": "elchi-ai-gateway-install.sh",
+          "type": "script",
+          "description": "elchi-ai-gateway installer (elchi-client's installer runs it)",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.2.0/elchi-ai-gateway-install.sh",
+          "sha256": "b6a64d1cdc8dee288a9ced3d1e4618ff30921f309a6a09c8f9c010492808b94b"
+        },
+        {
+          "name": "elchi-ai-gateway-uninstall.sh",
+          "type": "script",
+          "description": "elchi-ai-gateway uninstaller",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.2.0/elchi-ai-gateway-uninstall.sh",
+          "sha256": "004cda3f4509f3063084d534dc0c6dbdab10c839471130eef0245321971e1df3"
+        }
+      ]
+    },
+    {
       "version": "v0.1.0",
       "date": "2026-08-26T17:20:21Z",
       "extproc_version": "v1.1.0",
@@ -527,6 +555,18 @@
     }
   ],
   "ai_gateway_extproc_releases": [
+    {
+      "version": "v1.3.0",
+      "version_string": "v1.3.0",
+      "date": "2026-12-03T08:36:10Z",
+      "binaries": [
+        {
+          "arch": "linux-amd64",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.2.0/extproc-linux-amd64",
+          "sha256": "786b1a0d34e34d0f5ca26a7faaa5533cc27a8265786f1005c63b403a2e3cb664"
+        }
+      ]
+    },
     {
       "version": "v1.1.0",
       "version_string": "v1.1.0",
