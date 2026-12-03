@@ -39,6 +39,8 @@ env:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: "elchi-archive-publish"
@@ -222,3 +224,40 @@ jobs:
             git push && break
             git pull --rebase
           done
+
+  # The index is committed with GITHUB_TOKEN, whose pushes trigger no other
+  # workflow: deploy-pages.yml never ran and archive.elchi.io kept serving
+  # the old index (2026-12-03, v0.2.0 / extproc v1.3.0). Publish it here,
+  # as the other build-* workflows do (checked, signed, deployed).
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Check index.json
+        run: python3 tools/index-upsert.py --check
+
+      - name: Sign index.json
+        uses: ./.github/actions/sign-index
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg_passphrase: ${{ secrets.GPG_PASSPHRASE }}
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload to GitHub Pages
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: '.'
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
