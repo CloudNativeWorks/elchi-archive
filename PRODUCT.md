@@ -55,4 +55,4 @@ The only public place an operator can fetch Elchi from: every component repo is 
 2. Pick the path before reading details: topology choice comes first, reference depth comes after.
 3. Every number on the page comes from `index.json`, never hand-typed where it can be read.
 4. Verification is first-class: sha256 and signatures are visible, not buried.
-5. Looks like it belongs to elchi.io.
+5. Recognisably Elchi (logo, product names), in its own simple look; never a copy of elchi.io.

@@ -38,6 +38,21 @@ typography:
     fontSize: "21px"
     fontWeight: 700
     lineHeight: 1.25
+  sign-label-compact:
+    fontFamily: "Atkinson Hyperlegible Next, system-ui, -apple-system, Segoe UI, sans-serif"
+    fontSize: "20px"
+    fontWeight: 700
+    lineHeight: 1.15
+  subtitle-compact:
+    fontFamily: "Atkinson Hyperlegible Next, system-ui, -apple-system, Segoe UI, sans-serif"
+    fontSize: "18px"
+    fontWeight: 700
+    lineHeight: 1.25
+  lead:
+    fontFamily: "Atkinson Hyperlegible Next, system-ui, -apple-system, Segoe UI, sans-serif"
+    fontSize: "17px"
+    fontWeight: 700
+    lineHeight: 1.3
   body:
     fontFamily: "Atkinson Hyperlegible Next, system-ui, -apple-system, Segoe UI, sans-serif"
     fontSize: "16px"
