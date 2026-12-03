@@ -1,5 +1,6 @@
 # Mirrors the elchi-ai-gateway supervisor from its PRIVATE source repo and
-# builds the upstream envoyproxy/ai-gateway extproc from a pinned tag, then
+# builds the upstream Agent Router extproc (github.com/theagentrouter/agent-router,
+# formerly envoyproxy/ai-gateway) from a pinned tag, then
 # publishes both in one public elchi-archive release (the installer's and the
 # supervisor's unauthenticated download source) and records them in the root
 # index.json:
@@ -13,7 +14,8 @@
 #
 # The extproc's version_string is what the binary's internal version package
 # reports; built from an exact tag with the upstream's own ldflags formula it
-# equals the tag itself.
+# equals the tag itself. The rename kept the Go module path
+# github.com/envoyproxy/ai-gateway, so the ldflags symbol path is unchanged.
 name: Build Elchi AI Gateway
 
 on:
@@ -24,10 +26,10 @@ on:
         required: true
         type: string
       extproc_version:
-        description: 'Upstream envoyproxy/ai-gateway tag to build the extproc from'
+        description: 'Upstream Agent Router tag to build the extproc from (must match the supervisor UPSTREAM_PIN)'
         required: true
         type: string
-        default: 'v1.1.0'
+        default: 'v1.3.0'
 
 env:
   # Belt-and-suspenders: forces every JS action to run on Node.js 24 even
@@ -82,15 +84,22 @@ jobs:
           gh release download "${{ steps.ver.outputs.version }}" \
             --repo "CloudNativeWorks/elchi-ai-gateway" \
             --pattern "elchi-ai-gateway-linux-amd64" \
-            --pattern "elchi-ai-gateway-linux-amd64.sha256"
+            --pattern "elchi-ai-gateway-linux-amd64.sha256" \
+            --pattern "elchi-ai-gateway-install.sh" \
+            --pattern "elchi-ai-gateway-install.sh.sha256" \
+            --pattern "elchi-ai-gateway-uninstall.sh" \
+            --pattern "elchi-ai-gateway-uninstall.sh.sha256"
           sha256sum -c elchi-ai-gateway-linux-amd64.sha256
+          # elchi-client's installer runs these two (see the index entry).
+          sha256sum -c elchi-ai-gateway-install.sh.sha256
+          sha256sum -c elchi-ai-gateway-uninstall.sh.sha256
 
       - name: Build extproc from the upstream tag
         run: |
           set -euo pipefail
           E="${{ steps.ver.outputs.extproc }}"
           TAG="${{ steps.ver.outputs.tag }}"
-          git clone --depth 1 --branch "$E" https://github.com/envoyproxy/ai-gateway.git upstream
+          git clone --depth 1 --branch "$E" https://github.com/theagentrouter/agent-router.git upstream
           cd upstream
           # Same ldflags formula as the upstream release build; on an exact
           # tag its version.Parse() reduces "vX.Y.Z-0-g<sha>" to "vX.Y.Z".
@@ -106,11 +115,13 @@ jobs:
           set -euo pipefail
           RELDIR="releases/${{ steps.ver.outputs.tag }}"
           SUPERVISOR_SHA256="$(cut -d' ' -f1 "${RELDIR}/elchi-ai-gateway-linux-amd64.sha256")"
+          INSTALLER_SHA256="$(cut -d' ' -f1 "${RELDIR}/elchi-ai-gateway-install.sh.sha256")"
+          UNINSTALLER_SHA256="$(cut -d' ' -f1 "${RELDIR}/elchi-ai-gateway-uninstall.sh.sha256")"
           EXTPROC_SHA256="$(cut -d' ' -f1 "${RELDIR}/extproc-linux-amd64.sha256")"
           MIRROR_BASE_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.ver.outputs.tag }}"
           VERSION="${{ steps.ver.outputs.version }}"
           EXTPROC_VERSION="${{ steps.ver.outputs.extproc }}"
-          export SUPERVISOR_SHA256 EXTPROC_SHA256 MIRROR_BASE_URL VERSION EXTPROC_VERSION
+          export SUPERVISOR_SHA256 INSTALLER_SHA256 UNINSTALLER_SHA256 EXTPROC_SHA256 MIRROR_BASE_URL VERSION EXTPROC_VERSION
           python3 << 'EOF'
           import datetime
           import json
@@ -134,9 +145,21 @@ jobs:
               "files": [{
                   "name": "elchi-ai-gateway-linux-amd64",
                   "type": "binary",
-                  "description": "elchi-ai-gateway supervisor (manages the Envoy AI Gateway ext_proc) with extproc %s" % extproc_version,
+                  "description": "elchi-ai-gateway supervisor (manages the Agent Router ext_proc) with extproc %s" % extproc_version,
                   "download_url": "%s/elchi-ai-gateway-linux-amd64" % base,
                   "sha256": os.environ['SUPERVISOR_SHA256'],
+              }, {
+                  "name": "elchi-ai-gateway-install.sh",
+                  "type": "script",
+                  "description": "elchi-ai-gateway installer (elchi-client's installer runs it)",
+                  "download_url": "%s/elchi-ai-gateway-install.sh" % base,
+                  "sha256": os.environ['INSTALLER_SHA256'],
+              }, {
+                  "name": "elchi-ai-gateway-uninstall.sh",
+                  "type": "script",
+                  "description": "elchi-ai-gateway uninstaller",
+                  "download_url": "%s/elchi-ai-gateway-uninstall.sh" % base,
+                  "sha256": os.environ['UNINSTALLER_SHA256'],
               }],
           })
 
@@ -167,7 +190,7 @@ jobs:
 
             Supervisor mirrored from the private source repo release
             `${{ steps.ver.outputs.version }}`; bundled upstream
-            envoyproxy/ai-gateway extproc `${{ steps.ver.outputs.extproc }}`
+            Agent Router extproc `${{ steps.ver.outputs.extproc }}`
             (linux-amd64, built from the exact tag — the edge supervisor
             downloads it via the archive index at runtime).
 
@@ -183,6 +206,8 @@ jobs:
           files: |
             releases/${{ steps.ver.outputs.tag }}/elchi-ai-gateway-linux-amd64
             releases/${{ steps.ver.outputs.tag }}/extproc-linux-amd64
+            releases/${{ steps.ver.outputs.tag }}/elchi-ai-gateway-install.sh
+            releases/${{ steps.ver.outputs.tag }}/elchi-ai-gateway-uninstall.sh
             releases/${{ steps.ver.outputs.tag }}/*.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
