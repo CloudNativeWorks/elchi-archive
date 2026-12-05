@@ -645,7 +645,7 @@
   "elchi_ai_gateway_releases": [
     {
       "version": "v0.4.4",
-      "date": "2026-12-05T19:45:58Z",
+      "date": "2026-12-05T19:52:27Z",
       "extproc_version": "v1.3.0",
       "files": [
         {
@@ -746,7 +746,7 @@
     {
       "version": "v1.3.0",
       "version_string": "v1.3.0",
-      "date": "2026-12-05T19:45:58Z",
+      "date": "2026-12-05T19:52:27Z",
       "binaries": [
         {
           "arch": "linux-amd64",
