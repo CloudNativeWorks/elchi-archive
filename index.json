@@ -358,6 +358,20 @@
   ],
   "elchi_collector_releases": [
     {
+      "version": "v0.2.0",
+      "date": "2026-12-05T19:43:29Z",
+      "files": [
+        {
+          "name": "elchi-collector-linux-amd64",
+          "type": "binary",
+          "arch": "linux-amd64",
+          "description": "elchi-collector \u2014 Envoy ALS ingestion service \u2014 for Linux AMD64",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-collector-v0.2.0/elchi-collector-linux-amd64",
+          "sha256": "19b16a1497a07b8f03c4960e03a037cfa45f57e0d23c918a60e5269be65b68d2"
+        }
+      ]
+    },
+    {
       "version": "v0.1.15",
       "date": "2026-10-10T11:15:47Z",
       "files": [
