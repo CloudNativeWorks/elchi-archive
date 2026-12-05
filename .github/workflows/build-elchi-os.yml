@@ -105,6 +105,8 @@ jobs:
           # present. Falls back to empty strings.
           CLIENT_VERSION=$(gh release view "${VERSION}" --repo CloudNativeWorks/elchi-os --json body -q .body 2>/dev/null | sed -nE 's/.*elchi-client[: ]+(v[0-9][^ ,)]*).*/\1/p' | head -1 || true)
           SHIELD_VERSION=$(gh release view "${VERSION}" --repo CloudNativeWorks/elchi-os --json body -q .body 2>/dev/null | sed -nE 's/.*elchi-shield[: ]+(v[0-9][^ ,)]*).*/\1/p' | head -1 || true)
+          # Elchi OS 0.8.0+ also ships the AI gateway ("elchi-ai-gateway: vX (extproc vY)").
+          AI_GATEWAY_VERSION=$(gh release view "${VERSION}" --repo CloudNativeWorks/elchi-os --json body -q .body 2>/dev/null | sed -nE 's/.*elchi-ai-gateway[: ]+(v[0-9][^ ,)]*).*/\1/p' | head -1 || true)
 
           # The entry is built in Python, not in an unquoted shell heredoc: a
           # heredoc runs `...` and $(...) inside the text, which is how the
@@ -113,7 +115,7 @@ jobs:
           # tools/index-upsert.py then merges it and keeps the list sorted
           # newest-first by semver (EF-60).
           VERSION="$VERSION" RAW="$RAW" DIR="$DIR" BASE="$BASE" \
-          CLIENT_VERSION="$CLIENT_VERSION" SHIELD_VERSION="$SHIELD_VERSION" \
+          CLIENT_VERSION="$CLIENT_VERSION" SHIELD_VERSION="$SHIELD_VERSION" AI_GATEWAY_VERSION="$AI_GATEWAY_VERSION" \
           python3 - << 'PY'
           import datetime, hashlib, json, os
 
@@ -147,6 +149,8 @@ jobs:
               "date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "client_version": os.environ.get("CLIENT_VERSION", ""),
               "shield_version": os.environ.get("SHIELD_VERSION", ""),
+              # absent for a release before 0.8.0 (no AI gateway in its image)
+              **({"ai_gateway_version": os.environ["AI_GATEWAY_VERSION"]} if os.environ.get("AI_GATEWAY_VERSION") else {}),
               "files": [
                   entry(f"elchi-os-{raw}.iso", "iso",
                         f"Elchi OS {raw} installation image (BIOS + UEFI, bare metal and virtual)",
