@@ -509,7 +509,7 @@
   "backend_releases": [
     {
       "version": "v1.9.2",
-      "date": "2026-12-05T19:31:09Z",
+      "date": "2026-12-05T19:38:36Z",
       "binaries": [
         {
           "name": "elchi-v1.9.2-v0.15.0-envoy1.39.4",
