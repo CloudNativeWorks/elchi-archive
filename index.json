@@ -359,7 +359,7 @@
   "elchi_collector_releases": [
     {
       "version": "v0.2.0",
-      "date": "2026-12-05T19:43:29Z",
+      "date": "2026-12-05T19:49:58Z",
       "files": [
         {
           "name": "elchi-collector-linux-amd64",
