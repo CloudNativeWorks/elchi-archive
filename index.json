@@ -803,6 +803,61 @@
   ],
   "elchi_os_releases": [
     {
+      "version": "v0.8.2",
+      "date": "2026-12-06T22:57:13Z",
+      "client_version": "v2.2.1",
+      "shield_version": "v1.3.2",
+      "ai_gateway_version": "v0.4.4",
+      "files": [
+        {
+          "name": "elchi-os-0.8.2.iso",
+          "type": "iso",
+          "arch": "linux-amd64",
+          "description": "Elchi OS 0.8.2 installation image (BIOS + UEFI, bare metal and virtual)",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v0.8.2/elchi-os-0.8.2.iso",
+          "sha256": "9c8fdf1e5c9d7128529d5dbc5164106886ee159c0484565648443a82ffc07a9e"
+        },
+        {
+          "name": "elchi-os-0.8.2.ova",
+          "type": "ova",
+          "arch": "linux-amd64",
+          "description": "Elchi OS 0.8.2 appliance for VMware vSphere / Workstation",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v0.8.2/elchi-os-0.8.2.ova",
+          "sha256": "e8502fdf89779830598a98bd82b8f11067e7975c7c4af750fb35647751601d11"
+        },
+        {
+          "name": "elchi-os_0.8.2.qcow2",
+          "type": "image",
+          "arch": "linux-amd64",
+          "description": "Elchi OS 0.8.2 disk image for KVM / Proxmox / OpenStack",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v0.8.2/elchi-os_0.8.2.qcow2",
+          "sha256": "5f3641dfd926df8b25855345d76285229d2bf7f23d3a3c6d8c534fec8a5fb84f"
+        },
+        {
+          "name": "elchi-os_0.8.2.update.tar",
+          "type": "update",
+          "arch": "linux-amd64",
+          "description": "Elchi OS 0.8.2 in-place upgrade bundle, applied with `system upgrade` on an existing appliance",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v0.8.2/elchi-os_0.8.2.update.tar",
+          "sha256": "b6a4c6cffa9eb75aac4a0a4962ada2b1a6ed39b0a856a48eded29cec368d06c2"
+        },
+        {
+          "name": "SHA256SUMS",
+          "type": "checksums",
+          "description": "Checksums for the Elchi OS 0.8.2 images",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v0.8.2/SHA256SUMS",
+          "sha256": "f65da7377ad91e636a72412e44019d7c0598cd7d5699bc4c60632dd35d641869"
+        },
+        {
+          "name": "SHA256SUMS.asc",
+          "type": "signature",
+          "description": "Detached signature of SHA256SUMS (Elchi release signing key)",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v0.8.2/SHA256SUMS.asc",
+          "sha256": "9d43ca3a6dda669dd3f6720e285be189e00da5e95acf035b86072d599e499fc3"
+        }
+      ]
+    },
+    {
       "version": "v0.8.0",
       "date": "2026-12-05T11:25:33Z",
       "client_version": "v2.2.0",
