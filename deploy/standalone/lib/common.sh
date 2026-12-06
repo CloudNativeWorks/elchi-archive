@@ -455,11 +455,11 @@ elchi_backend_binary() {
 }
 
 # Per-variant config directory:
-#   /etc/elchi/elchi-v1.7.4-v0.14.0-envoy1.39.3/config-prod.yaml
-#   /etc/elchi/elchi-v1.7.4-v0.14.0-envoy1.39.3/common.env
-#   /etc/elchi/elchi-v1.7.4-v0.14.0-envoy1.39.3/controller-<idx>.env
-#   /etc/elchi/elchi-v1.7.4-v0.14.0-envoy1.39.3/control-plane-<idx>.env
-#   /etc/elchi/elchi-v1.7.4-v0.14.0-envoy1.39.3/registry.env       (only for versions[0])
+#   /etc/elchi/elchi-v1.9.2-v0.15.0-envoy1.40.2/config-prod.yaml
+#   /etc/elchi/elchi-v1.9.2-v0.15.0-envoy1.40.2/common.env
+#   /etc/elchi/elchi-v1.9.2-v0.15.0-envoy1.40.2/controller-<idx>.env
+#   /etc/elchi/elchi-v1.9.2-v0.15.0-envoy1.40.2/control-plane-<idx>.env
+#   /etc/elchi/elchi-v1.9.2-v0.15.0-envoy1.40.2/registry.env       (only for versions[0])
 elchi_version_dir() {
   local variant=$1
   printf '%s/%s' "$ELCHI_ETC" "$variant"

@@ -6,8 +6,9 @@
 #   bash tools/bump-versions.sh
 # ALWAYS read the diff: the replacement is textual and global, so it also hits
 # prose that names a version ON PURPOSE (a changelog line, or a comment
-# recording which versions a past defect involved). Clear the one-shot
-# *_OLD/*_NEW pairs again once the bump has landed.
+# recording which versions a past defect involved). Only NEW values are
+# typed: the old ones are read from versions.env (and the client tag from the
+# portal links), and every new one must already be listed in index.json.
 # It is a DRY RUN by default (prints a diff of what would change). When the
 # preview looks right, set APPLY=1 (below) and run again to write the files.
 #
@@ -19,19 +20,24 @@
 # Each version is read fresh from deploy/docker/versions.env as the OLD value,
 # so a stale/equal value here is just a no-op (never a downgrade).
 
-BACKEND="v1.8.4"        # backend SEGMENT only, e.g. v1.6.1  (the -v0.14.0-envoy1.39.3
-                  #   part is kept; standalone's elchi- prefix too)
-UI="v1.7.6"             # UI image, e.g. v1.5.2
+BACKEND="v1.9.2-v0.15.0-envoy1.39.4"   # either the backend SEGMENT only, e.g. v1.6.1
+                  #   (keeps the current -v0.15.0-envoy1.39.4 tail), or the FULL
+                  #   variant, e.g. v1.9.2-v0.15.0-envoy1.39.4 — needed whenever the
+                  #   go-control-plane core or the default Envoy changes. Standalone's
+                  #   elchi- prefix is kept either way.
+UI="v1.8.1"             # UI image, e.g. v1.5.2
 COREDNS="v0.1.4"        # CoreDNS / GSLB image, e.g. v0.1.5
-COLLECTOR="v0.1.15"      # elchi-collector, e.g. v0.1.12
+COLLECTOR="v0.2.0"      # elchi-collector, e.g. v0.1.12
 
-SHIELD_OLD=""     # shield has NO canonical default → set BOTH old and new
-SHIELD_NEW=""     #   e.g. SHIELD_OLD="v0.4.0" SHIELD_NEW="v0.4.1"
+CLIENT="v2.2.1"         # agent release TAG in the portal's download links, e.g. v1.7.0
+                  #   (every releases/download/elchi-client-vX.Y.Z/ link is rewritten;
+                  #   the old value is found in the files, never typed here)
+# No SHIELD field: no file here pins a shield default — the client release
+# bundles it (build-elchi-client.yml), so bumping the client covers it.
 
-CLIENT_OLD="v1.7.6"                 # agent release TAG in the portal's download links
-CLIENT_NEW="v2.1.6"                 #   e.g. CLIENT_OLD="v1.6.3" CLIENT_NEW="v1.7.0"
-
-APPLY=1           # 0 = preview (dry-run) · 1 = write the files
+APPLY=0           # 0 = preview (dry-run) · 1 = write the files
+ALLOW_UNPUBLISHED=0  # 1 = allow a NEW version that index.json does not list yet
+                     #     (bumping ahead of the mirror workflow)
 # ╚════════════════════════════════════════════════════════╝
 
 set -Eeuo pipefail
@@ -49,13 +55,43 @@ read_old() {  # read_old <versions.env var> → current value (quotes stripped)
   sed -nE "s/^$1=\"?([^\"]*)\"?.*/\1/p" "$VERSIONS_ENV" | head -n1
 }
 
-# Files we scan. index.json is excluded (only these extensions); .git and this
-# script itself are skipped too.
+# Files we scan. index.json is excluded (only these extensions); .git, the
+# .impeccable design mocks (frozen snapshots, not docs) and this script itself
+# are skipped too.
 list_files() {
   find "$ROOT" -type f \
     \( -name '*.sh' -o -name '*.env' -o -name '*.md' -o -name '*.html' -o -name '*.yml' -o -name '*.yaml' \) \
-    -not -path '*/.git/*' -not -path '*/node_modules/*' 2>/dev/null \
+    -not -path '*/.git/*' -not -path '*/node_modules/*' -not -path '*/.impeccable/*' 2>/dev/null \
     | grep -vF "$SELF"
+}
+
+# require_published <index.json key> <version> [binary name]
+# A bump writes a default that operators install verbatim, so the NEW value has
+# to exist on the public mirror. The backend segment-only bump used to keep the
+# old -v0.14.0-envoyX tail after the core moved to v0.15.0, writing a variant
+# that was never built — silently, until an install died on the download.
+require_published() {
+  local key=$1 ver=$2 bin=${3:-}
+  [ -f "${ROOT}/index.json" ] || die "not found: ${ROOT}/index.json"
+  if python3 -I - "${ROOT}/index.json" "$key" "$ver" "$bin" <<'PY'
+import json, sys
+path, key, ver, binary = sys.argv[1:5]
+entries = json.load(open(path)).get(key) or []
+if binary:
+    ok = any((b.get("name") == binary)
+             for e in entries
+             for b in (e.get("binaries") or e.get("files") or []))
+else:
+    ok = any(e.get("version") == ver for e in entries)
+sys.exit(0 if ok else 1)
+PY
+  then return 0; fi
+  local what="${key} ${bin:-$ver}"
+  if [ "$ALLOW_UNPUBLISHED" = "1" ]; then
+    info "${c_yel}warn${c_rst} ${what} is not in index.json yet (ALLOW_UNPUBLISHED=1)"
+    return 0
+  fi
+  die "${what} is not published in index.json — run the mirror workflow first, or set ALLOW_UNPUBLISHED=1"
 }
 
 declare -a PAIRS=() SUMMARY=()
@@ -67,36 +103,61 @@ add() {  # add <label> <old> <new>
   SUMMARY+=("${label}: ${old} → ${new}")
 }
 
-# --- backend: swap ONLY the first segment of the variant ---
+vnorm() { local v=${1#elchi-}; [[ "$v" == v* ]] || v="v$v"; printf '%s' "$v"; }  # 1.6.1 → v1.6.1
+
+# --- backend: the full variant, or swap ONLY its first segment ---
 if [ -n "$BACKEND" ]; then
   cur=$(read_old ELCHI_DEFAULT_BACKEND_VARIANTS)
   [ -n "$cur" ] || die "could not read the backend variant from versions.env"
   case "$cur" in *,*) die "multiple backend variants (CSV) in versions.env — bump them by hand" ;; esac
-  seg=$BACKEND; [[ "$seg" == v* ]] || seg="v$seg"          # normalize 1.6.1 → v1.6.1
-  add backend "$cur" "${seg}-${cur#*-}"
+  seg=$(vnorm "$BACKEND")
+  case "$seg" in
+    *-*) new_variant=$seg ;;                    # full variant given
+    *)   new_variant="${seg}-${cur#*-}" ;;      # segment only: keep the current tail
+  esac
+  [[ "$new_variant" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-v[0-9]+\.[0-9]+\.[0-9]+-envoy[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+    || die "backend: '${new_variant}' is not a variant of the form vX.Y.Z-v0.15.0-envoyA.B.C"
+  [ "$cur" = "$new_variant" ] || require_published backend_releases "${new_variant%%-*}" "elchi-${new_variant}"
+  add backend "$cur" "$new_variant"
 fi
-[ -n "$UI" ]        && add ui        "$(read_old ELCHI_DEFAULT_UI_VERSION)"        "$UI"
-[ -n "$COREDNS" ]   && add coredns   "$(read_old ELCHI_DEFAULT_COREDNS_VERSION)"   "$COREDNS"
-[ -n "$COLLECTOR" ] && add collector "$(read_old ELCHI_DEFAULT_COLLECTOR_VERSION)" "$COLLECTOR"
-if [ -n "$SHIELD_NEW" ] || [ -n "$SHIELD_OLD" ]; then
-  [ -n "$SHIELD_OLD" ] && [ -n "$SHIELD_NEW" ] || die "shield: set BOTH SHIELD_OLD and SHIELD_NEW"
-  add shield "$SHIELD_OLD" "$SHIELD_NEW"
-fi
+bump_simple() {  # bump_simple <label> <versions.env var> <index.json key> <new>
+  local new old; new=$(vnorm "$4"); old=$(read_old "$2")
+  [ "$old" = "$new" ] || require_published "$3" "$new"
+  add "$1" "$old" "$new"
+}
+[ -n "$UI" ]        && bump_simple ui        ELCHI_DEFAULT_UI_VERSION        ui_releases              "$UI"
+[ -n "$COREDNS" ]   && bump_simple coredns   ELCHI_DEFAULT_COREDNS_VERSION   elchi_gslb_releases      "$COREDNS"
+[ -n "$COLLECTOR" ] && bump_simple collector ELCHI_DEFAULT_COLLECTOR_VERSION elchi_collector_releases "$COLLECTOR"
 # The agent's own release tag (elchi-client-vX.Y.Z in the portal's download
-# links). It is not a component default, and the guard below keeps every
-# other bump away from it, so it is bumped only when named here.
-if [ -n "$CLIENT_NEW" ] || [ -n "$CLIENT_OLD" ]; then
-  [ -n "$CLIENT_OLD" ] && [ -n "$CLIENT_NEW" ] || die "client: set BOTH CLIENT_OLD and CLIENT_NEW"
-  add client "elchi-client-$CLIENT_OLD" "elchi-client-$CLIENT_NEW"
+# links). It is not a component default and has no versions.env entry, so the
+# current value is read from the links themselves: every
+# releases/download/elchi-client-v<semver>/ is rewritten. Only the URL form is
+# touched — prose naming an old client tag on purpose (the workflow comment
+# about elchi-client-v1.6.3) stays. The guard in the perl pass below keeps the
+# other bumps away from these tags.
+CLIENT_RE='releases/download/elchi-client-v[0-9]+\.[0-9]+\.[0-9]+/'
+CLIENT_TAG=""
+if [ -n "$CLIENT" ]; then
+  CLIENT_TAG="elchi-client-$(vnorm "$CLIENT")"
+  olds=$(list_files | xargs grep -hoE "$CLIENT_RE" 2>/dev/null \
+           | sed -E 's|^releases/download/||; s|/$||' | sort -u | grep -vxF "$CLIENT_TAG" || true)
+  if [ -z "$olds" ]; then
+    info "${c_yel}skip${c_rst} client: links already ${CLIENT_TAG}"
+    CLIENT_TAG=""
+  else
+    require_published elchi_client_releases "${CLIENT_TAG#elchi-client-}"
+    SUMMARY+=("client: $(printf '%s' "$olds" | paste -sd, -) → ${CLIENT_TAG}")
+  fi
 fi
 
-[ "${#PAIRS[@]}" -gt 0 ] || die "nothing to bump — edit the version block at the top of this script."
+[ "${#PAIRS[@]}" -gt 0 ] || [ -n "$CLIENT_TAG" ] || die "nothing to bump — edit the version block at the top of this script."
 
 info "${c_grn}Planned bumps:${c_rst}"
 for s in "${SUMMARY[@]}"; do info "  • $s"; done
 info ""
 
-BUMP=$(printf '%s\n' "${PAIRS[@]}"); export BUMP   # OLD<TAB>NEW pairs for perl
+BUMP=$( ((${#PAIRS[@]})) && printf '%s\n' "${PAIRS[@]}" || true); export BUMP   # OLD<TAB>NEW pairs for perl
+export CLIENT_TAG
 
 changed=0
 while IFS= read -r f; do
@@ -109,8 +170,13 @@ while IFS= read -r f; do
     BEGIN { @P = map { [split /\t/, $_, 2] } grep { length } split /\n/, $ENV{BUMP} }
     for my $p (@P) {
       my ($o,$n) = @$p;
-      if ($o =~ /^elchi-(client|shield|os)-/) { s/\Q$o\E/$n/g; next }
-      s/(?<!elchi-client-)(?<!elchi-shield-)(?<!elchi-os-)\Q$o\E/$n/g;
+      # (?![\d]|-v\d): a plain version must end there — v1.7.6 is neither
+      # v1.7.60 nor the head of a backend variant (v1.7.6-v0.14.0-envoy…), which
+      # a UI bump used to turn into a variant that was never built.
+      s/(?<!elchi-client-)(?<!elchi-shield-)(?<!elchi-os-)\Q$o\E(?![\d]|-v\d)/$n/g;
+    }
+    if (length $ENV{CLIENT_TAG}) {
+      s{releases/download/elchi-client-v\d+\.\d+\.\d+/}{releases/download/$ENV{CLIENT_TAG}/}g;
     }
   ' "$f")
   [ "$new" = "$(cat "$f")" ] && continue
@@ -147,7 +213,7 @@ fi
 info ""
 if [ "$APPLY" = "1" ]; then
   info "${c_grn}Done — ${changed} file(s) changed.${c_rst} index.json untouched."
-  info "Review 'git diff', then cut the matching releases / run the mirror workflows."
+  info "Review 'git diff', then commit; the defaults now point at mirrored releases."
 else
   info "${c_yel}DRY RUN — ${changed} file(s) would change.${c_rst} Set APPLY=1 at the top to write. (index.json never touched.)"
 fi

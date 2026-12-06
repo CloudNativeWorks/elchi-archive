@@ -12,8 +12,8 @@
 #         --nodes=10.10.10.2,10.10.10.3,10.10.10.4 \
 #         --ssh-user=ubuntu --ssh-key=/root/.ssh/cluster_key \
 #         --main-address=elchi.example.com \
-#         --ui-version=v1.7.6 \
-#         --backend-version=elchi-v1.8.4-v0.14.0-envoy1.39.4,elchi-v1.7.4-v0.14.0-envoy1.39.3 \
+#         --ui-version=v1.8.1 \
+#         --backend-version=elchi-v1.9.2-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2 \
 #         --envoy-version=v1.39.4
 #
 # What this script does:
