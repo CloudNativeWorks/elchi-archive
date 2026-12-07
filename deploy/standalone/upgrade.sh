@@ -91,7 +91,7 @@ Usage:
 
 Version flags (omit to keep current):
   --backend-version=<csv>           full variant tags, e.g.
-                                     elchi-v1.9.2-v0.15.0-envoy1.39.4,...
+                                     elchi-v1.9.3-v0.15.0-envoy1.39.4,...
                                      Replaces the active variant set.
   --add-backend-version=<csv>       additive shortcut: appends to the
                                      current variant set without making
@@ -134,14 +134,14 @@ Op-mode:
 
 Examples:
   # Add a new variant alongside an existing one
-  sudo $0 --backend-version=elchi-v1.9.2-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2
+  sudo $0 --backend-version=elchi-v1.9.3-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2
 
   # Replace the existing variant with a new one
-  sudo $0 --backend-version=elchi-v1.9.2-v0.15.0-envoy1.39.4 \\
+  sudo $0 --backend-version=elchi-v1.9.3-v0.15.0-envoy1.39.4 \\
           --prune-version=elchi-v1.9.2-v0.15.0-envoy1.40.2
 
   # Replace + add in one step (declarative — new list is the truth)
-  sudo $0 --backend-version=elchi-v1.9.2-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2 \\
+  sudo $0 --backend-version=elchi-v1.9.3-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2 \\
           --prune-missing
 
 EOF

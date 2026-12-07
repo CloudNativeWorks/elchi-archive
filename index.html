@@ -329,8 +329,8 @@
                     | sudo bash -s -- \
                     --main-address=elchi.example.com</div>
                 <p>
-                    Versions default from <code>deploy/standalone/lib/versions.sh</code>: UI <code>v1.8.1</code>,
-                    backend <code>elchi-v1.9.2-v0.15.0-envoy1.39.4</code>, envoy <code>v1.39.4</code>,
+                    Versions default from <code>deploy/standalone/lib/versions.sh</code>: UI <code>v1.8.3</code>,
+                    backend <code>elchi-v1.9.3-v0.15.0-envoy1.39.4</code>, envoy <code>v1.39.4</code>,
                     coredns <code>v0.1.4</code>, collector <code>v0.2.0</code>. Override any with the matching
                     <code>--ui-version=</code> / <code>--backend-version=</code> / <code>--envoy-version=</code> /
                     <code>--coredns-version=</code> / <code>--collector-version=</code> flag.
@@ -341,7 +341,7 @@
                     --ssh-user=ubuntu --ssh-key=/root/.ssh/cluster_key \
                     --main-address=elchi.example.com \
                     --gslb-zone=gslb.example.com \
-                    --backend-version=elchi-v1.9.2-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2
+                    --backend-version=elchi-v1.9.3-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2
                 </div>
                 <p class="info">
                     <strong>GSLB zone:</strong> CoreDNS GSLB plugin is enabled by default. If you skip
@@ -478,7 +478,7 @@
                     <div class="flag-table">
                         <code>--backend-version=&lt;csv&gt;</code>
                         <div class="desc">One or more variant tags (release-asset basenames). Each variant runs
-                            side-by-side. <span class="default">Default: <code>elchi-v1.9.2-v0.15.0-envoy1.39.4</code>
+                            side-by-side. <span class="default">Default: <code>elchi-v1.9.3-v0.15.0-envoy1.39.4</code>
                                 (from <code>lib/versions.sh</code>). Alias: <code>--backend-variants=</code>.</span>
                         </div>
                         <code>--backend-release=&lt;tag&gt;</code>
@@ -489,7 +489,7 @@
                             public <code>elchi-archive</code> releases — mirrored from the private <code>elchi</code>
                             repo
                             by the <code>build-elchi-ui</code> workflow. <span class="default">Default:
-                                <code>v1.8.1</code>.</span>
+                                <code>v1.8.3</code>.</span>
                         </div>
                         <code>--envoy-version=&lt;vX.Y.Z&gt;</code>
                         <div class="desc">Front-door Envoy proxy binary version. <span class="default">Default:
@@ -800,7 +800,7 @@
                 <h4>Bump just the UI (sadece UI güncelleme)</h4>
                 <div class="stdl-cmd">curl -fsSL
                     https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
-                    | sudo bash -s -- --upgrade --ui-version=v1.8.1</div>
+                    | sudo bash -s -- --upgrade --ui-version=v1.8.3</div>
                 <p>
                     Backend / envoy / coredns are not touched — every other component's
                     fingerprint stays identical so install.sh's reconcile marks them as
@@ -816,7 +816,7 @@
                 <div class="stdl-cmd">curl -fsSL
                     https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
                     | sudo bash -s -- --upgrade \
-                    --backend-version=elchi-v1.9.2-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2</div>
+                    --backend-version=elchi-v1.9.3-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2</div>
 
                 <h4>Replace a variant + drop the old one (declarative)</h4>
                 <div class="stdl-cmd">curl -fsSL
@@ -829,7 +829,7 @@
                 <div class="stdl-cmd">curl -fsSL
                     https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
                     | sudo bash -s -- --upgrade \
-                    --ui-version=v1.8.1 \
+                    --ui-version=v1.8.3 \
                     --envoy-version=v1.39.4</div>
 
                 <h4>Rotate the Grafana admin password</h4>
@@ -898,7 +898,7 @@
 
                     <h4>Add a new variant alongside existing ones</h4>
                     <div class="stdl-cmd">sudo upgrade.sh \
-                        --backend-version=elchi-v1.9.2-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2</div>
+                        --backend-version=elchi-v1.9.3-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2</div>
                     <p>
                         KEPT=[v1.9.2/envoy1.39.4], ADDED=[v1.9.2/envoy1.40.2]. The kept variant's
                         fingerprint is unchanged → noop. The added variant gets a fresh template unit
@@ -908,7 +908,7 @@
 
                     <h4>Update an existing variant (replace one tag with another)</h4>
                     <div class="stdl-cmd">sudo upgrade.sh \
-                        --backend-version=elchi-v1.9.2-v0.15.0-envoy1.39.4 \
+                        --backend-version=elchi-v1.9.3-v0.15.0-envoy1.39.4 \
                         --prune-version=elchi-v1.9.2-v0.15.0-envoy1.40.2</div>
                     <p>
                         install.sh re-runs with [new]; controller's ExecStart now points at new binary →
@@ -920,7 +920,7 @@
 
                     <h4>Both at once (declarative)</h4>
                     <div class="stdl-cmd">sudo upgrade.sh \
-                        --backend-version=elchi-v1.9.2-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2 \
+                        --backend-version=elchi-v1.9.3-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2 \
                         --prune-missing</div>
                     <p>
                         KEPT=∅, ADDED=[v1.9.2/envoy1.39.4, v1.9.2/envoy1.40.2], REMOVED=[everything in CUR not in new
@@ -1488,7 +1488,7 @@
                     family / arch) upfront so version drift can't sneak in via a re-imaged node.
                 </p>
 
-                <p class="ref-links"><a href="https://github.com/CloudNativeWorks/elchi-archive/blob/main/deploy/standalone/README.md">Full README</a> <a href="https://github.com/CloudNativeWorks/elchi-archive/tree/main/deploy/standalone">Source</a></p></section></div></div><aside class="path-aside"><p class="aside-title" id="inst-bare-metal">This path installs</p><dl class="installs" aria-labelledby="inst-bare-metal"><dt>Elchi Backend</dt><dd>elchi-v1.9.2-v0.15.0-envoy1.39.4</dd><dt>Elchi UI</dt><dd>v1.8.1</dd><dt>Envoy</dt><dd>v1.39.4</dd><dt>Elchi GSLB (CoreDNS)</dt><dd>v0.1.4</dd><dt>Elchi Collector</dt><dd>v0.2.0</dd></dl><p class="installs-note">Defaults pinned in <code>deploy/standalone/lib/versions.sh</code>; each has a <code>--*-version</code> flag.</p><p class="aside-title" id="need-bare-metal">You need</p><ul class="need" aria-labelledby="need-bare-metal"><li>Ubuntu 22.04 / 24.04, Debian 12 or RHEL / Rocky / Alma / Oracle 9</li><li>amd64</li><li>Run it on the first VM (M1); for more VMs, M1 reaches the rest over SSH</li></ul><p class="aside-title" id="idx-bare-metal">On this path</p><ol class="path-index" aria-labelledby="idx-bare-metal"><li><a href="#bare-metal-quick-start">Quick start</a></li><li><a href="#bare-metal-how-it-works">How it works</a></li><li><a href="#bare-metal-install-sh-full-flag-reference">install.sh — full flag reference</a></li><li><a href="#bare-metal-upgrade-sh-version-diff-upgrade">upgrade.sh — version-diff upgrade</a></li><li><a href="#bare-metal-uninstall-sh-remove-the-stack">uninstall.sh — remove the stack</a></li><li><a href="#bare-metal-etc-elchi-validate-sh-per-node-post-install-audi">/etc/elchi/validate.sh — per-node post-install audit</a></li><li><a href="#bare-metal-elchi-stack-operator-helper-usr-local-bin-elchi-">elchi-stack — operator helper (/usr/local/bin/elchi-stack)</a></li><li><a href="#bare-metal-port-atlas">Port atlas</a></li><li><a href="#bare-metal-topology">Topology</a></li><li><a href="#bare-metal-production-hardening-kernel-systemd">Production hardening (kernel + systemd)</a></li><li><a href="#bare-metal-idempotency-reconcile">Idempotency &amp; reconcile</a></li><li><a href="#bare-metal-supported-distros">Supported distros</a></li></ol></aside></div></div><div class="path-panel" id="panel-docker-swarm" role="tabpanel" aria-labelledby="sign-docker-swarm" hidden><div class="band band-pale"><div class="wrap band-row"><span class="band-q2" id="q-docker-swarm">Which setup?</span><div class="segs" role="tablist" aria-labelledby="q-docker-swarm"><button type="button" class="seg" role="tab" id="seg-docker-swarm-v1" aria-selected="true" aria-controls="docker-swarm-v1" tabindex="0">Single host</button><button type="button" class="seg" role="tab" id="seg-docker-swarm-v2" aria-selected="false" aria-controls="docker-swarm-v2" tabindex="-1">Several backend versions</button><button type="button" class="seg" role="tab" id="seg-docker-swarm-v3" aria-selected="false" aria-controls="docker-swarm-v3" tabindex="-1">Custom port or plaintext</button></div></div></div><div class="wrap path-body"><div class="path-main"><div class="quick" id="docker-swarm-quick-start"><div class="variant" id="docker-swarm-v1" role="tabpanel" aria-labelledby="seg-docker-swarm-v1"><h2 class="variant-title">Single host (all-in-one)</h2><p>
+                <p class="ref-links"><a href="https://github.com/CloudNativeWorks/elchi-archive/blob/main/deploy/standalone/README.md">Full README</a> <a href="https://github.com/CloudNativeWorks/elchi-archive/tree/main/deploy/standalone">Source</a></p></section></div></div><aside class="path-aside"><p class="aside-title" id="inst-bare-metal">This path installs</p><dl class="installs" aria-labelledby="inst-bare-metal"><dt>Elchi Backend</dt><dd>elchi-v1.9.3-v0.15.0-envoy1.39.4</dd><dt>Elchi UI</dt><dd>v1.8.3</dd><dt>Envoy</dt><dd>v1.39.4</dd><dt>Elchi GSLB (CoreDNS)</dt><dd>v0.1.4</dd><dt>Elchi Collector</dt><dd>v0.2.0</dd></dl><p class="installs-note">Defaults pinned in <code>deploy/standalone/lib/versions.sh</code>; each has a <code>--*-version</code> flag.</p><p class="aside-title" id="need-bare-metal">You need</p><ul class="need" aria-labelledby="need-bare-metal"><li>Ubuntu 22.04 / 24.04, Debian 12 or RHEL / Rocky / Alma / Oracle 9</li><li>amd64</li><li>Run it on the first VM (M1); for more VMs, M1 reaches the rest over SSH</li></ul><p class="aside-title" id="idx-bare-metal">On this path</p><ol class="path-index" aria-labelledby="idx-bare-metal"><li><a href="#bare-metal-quick-start">Quick start</a></li><li><a href="#bare-metal-how-it-works">How it works</a></li><li><a href="#bare-metal-install-sh-full-flag-reference">install.sh — full flag reference</a></li><li><a href="#bare-metal-upgrade-sh-version-diff-upgrade">upgrade.sh — version-diff upgrade</a></li><li><a href="#bare-metal-uninstall-sh-remove-the-stack">uninstall.sh — remove the stack</a></li><li><a href="#bare-metal-etc-elchi-validate-sh-per-node-post-install-audi">/etc/elchi/validate.sh — per-node post-install audit</a></li><li><a href="#bare-metal-elchi-stack-operator-helper-usr-local-bin-elchi-">elchi-stack — operator helper (/usr/local/bin/elchi-stack)</a></li><li><a href="#bare-metal-port-atlas">Port atlas</a></li><li><a href="#bare-metal-topology">Topology</a></li><li><a href="#bare-metal-production-hardening-kernel-systemd">Production hardening (kernel + systemd)</a></li><li><a href="#bare-metal-idempotency-reconcile">Idempotency &amp; reconcile</a></li><li><a href="#bare-metal-supported-distros">Supported distros</a></li></ol></aside></div></div><div class="path-panel" id="panel-docker-swarm" role="tabpanel" aria-labelledby="sign-docker-swarm" hidden><div class="band band-pale"><div class="wrap band-row"><span class="band-q2" id="q-docker-swarm">Which setup?</span><div class="segs" role="tablist" aria-labelledby="q-docker-swarm"><button type="button" class="seg" role="tab" id="seg-docker-swarm-v1" aria-selected="true" aria-controls="docker-swarm-v1" tabindex="0">Single host</button><button type="button" class="seg" role="tab" id="seg-docker-swarm-v2" aria-selected="false" aria-controls="docker-swarm-v2" tabindex="-1">Several backend versions</button><button type="button" class="seg" role="tab" id="seg-docker-swarm-v3" aria-selected="false" aria-controls="docker-swarm-v3" tabindex="-1">Custom port or plaintext</button></div></div></div><div class="wrap path-body"><div class="path-main"><div class="quick" id="docker-swarm-quick-start"><div class="variant" id="docker-swarm-v1" role="tabpanel" aria-labelledby="seg-docker-swarm-v1"><h2 class="variant-title">Single host (all-in-one)</h2><p>
                     Initializes Swarm if needed, mints secrets, generates a self-signed cert, renders every
                     config and deploys the <code>elchi</code> stack. MongoDB + ClickHouse run standalone
                     (single-node). Prints the UI / Grafana URLs and the Grafana password when done:
@@ -1498,8 +1498,8 @@
                     | sudo bash -s -- \
                     --main-address=&lt;your-dns-or-ip&gt;</div>
                 <p>
-                    Image tags default from <code>versions.env</code>: UI <code>v1.8.1</code>, backend
-                    <code>v1.9.2-v0.15.0-envoy1.39.4</code>, coredns <code>v0.1.4</code>, collector
+                    Image tags default from <code>versions.env</code>: UI <code>v1.8.3</code>, backend
+                    <code>v1.9.3-v0.15.0-envoy1.39.4</code>, coredns <code>v0.1.4</code>, collector
                     <code>v0.2.0</code>, plus official <code>mongo:8.0</code> /
                     <code>clickhouse/clickhouse-server</code> / <code>victoriametrics</code> /
                     <code>grafana</code> / <code>otel-collector-contrib</code> / <code>envoyproxy/envoy</code>.
@@ -1511,8 +1511,8 @@
                     https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
                     | sudo bash -s -- \
                     --main-address=elchi.example.com \
-                    --backend-version=v1.9.2-v0.15.0-envoy1.39.4,v1.9.2-v0.15.0-envoy1.40.2 \
-                    --ui-version=v1.8.1</div></div><div class="variant" id="docker-swarm-v3" role="tabpanel" aria-labelledby="seg-docker-swarm-v3" hidden><h2 class="variant-title">Custom port / plaintext</h2><p>
+                    --backend-version=v1.9.3-v0.15.0-envoy1.39.4,v1.9.2-v0.15.0-envoy1.40.2 \
+                    --ui-version=v1.8.3</div></div><div class="variant" id="docker-swarm-v3" role="tabpanel" aria-labelledby="seg-docker-swarm-v3" hidden><h2 class="variant-title">Custom port / plaintext</h2><p>
                     Publish the edge on a non-standard port (TLS stays on); <code>--port=80</code> implies
                     plaintext unless TLS is forced. <code>--dry-run</code> renders config + the stack file
                     into the state dir <em>without</em> deploying — inspect <code>~/.elchi-docker/gen/</code>:
@@ -1581,10 +1581,10 @@
                         <div class="desc">One or more <code>jhonbrownn/elchi-backend</code> tags, comma-separated.
                             One control-plane service + Envoy cluster per variant; the embedded envoy version
                             must be unique. <span class="default">Default:
-                                <code>v1.9.2-v0.15.0-envoy1.39.4</code> (from <code>versions.env</code>).</span></div>
+                                <code>v1.9.3-v0.15.0-envoy1.39.4</code> (from <code>versions.env</code>).</span></div>
                         <code>--ui-version=&lt;tag&gt;</code>
                         <div class="desc">UI image (<code>jhonbrownn/elchi</code>) tag.
-                            <span class="default">Default: <code>v1.8.1</code>.</span>
+                            <span class="default">Default: <code>v1.8.3</code>.</span>
                         </div>
                         <code>--coredns-version=&lt;tag&gt;</code>
                         <div class="desc">CoreDNS GSLB image (<code>jhonbrownn/elchi-coredns</code>) tag.
@@ -1906,8 +1906,8 @@
                     https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
                     | sudo bash -s -- --upgrade \
                     --main-address=elchi.example.com \
-                    --ui-version=v1.8.1 \
-                    --backend-version=v1.9.2-v0.15.0-envoy1.39.4</div></section><section class="ref-sec" id="docker-swarm-uninstall-sh-remove-the-stack"><h3>uninstall.sh — remove the stack</h3><div class="stdl-cmd"># remove the stack, keep data volumes
+                    --ui-version=v1.8.3 \
+                    --backend-version=v1.9.3-v0.15.0-envoy1.39.4</div></section><section class="ref-sec" id="docker-swarm-uninstall-sh-remove-the-stack"><h3>uninstall.sh — remove the stack</h3><div class="stdl-cmd"># remove the stack, keep data volumes
                     curl -fsSL
                     https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
                     | sudo bash -s -- --uninstall
@@ -2007,7 +2007,7 @@
                         amd64 Docker host (Swarm won't schedule them on arm64 nodes).</li>
                 </ul>
 
-                <p class="ref-links"><a href="https://github.com/CloudNativeWorks/elchi-archive/blob/main/deploy/docker/README.md">Full README</a> <a href="https://github.com/CloudNativeWorks/elchi-archive/tree/main/deploy/docker">Source</a></p></section></div></div><aside class="path-aside"><p class="aside-title" id="inst-docker-swarm">This path installs</p><dl class="installs" aria-labelledby="inst-docker-swarm"><dt>Elchi Backend</dt><dd>v1.9.2-v0.15.0-envoy1.39.4</dd><dt>Elchi UI</dt><dd>v1.8.1</dd><dt>Envoy</dt><dd>envoyproxy/envoy:v1.39.4</dd><dt>Elchi GSLB (CoreDNS)</dt><dd>v0.1.4</dd><dt>Elchi Collector</dt><dd>v0.2.0</dd></dl><p class="installs-note">Image tags pinned in <code>deploy/docker/versions.env</code>.</p><p class="aside-title" id="need-docker-swarm">You need</p><ul class="need" aria-labelledby="need-docker-swarm"><li>Any Linux host with root (sudo)</li><li>Docker is optional: get.sh installs Docker Engine and the tools it needs</li></ul><p class="aside-title" id="idx-docker-swarm">On this path</p><ol class="path-index" aria-labelledby="idx-docker-swarm"><li><a href="#docker-swarm-quick-start">Quick start</a></li><li><a href="#docker-swarm-how-it-works">How it works</a></li><li><a href="#docker-swarm-install-sh-full-flag-reference">install.sh — full flag reference</a></li><li><a href="#docker-swarm-what-runs">What runs</a></li><li><a href="#docker-swarm-editing-config-after-install-no-reinstall">Editing config after install (no reinstall)</a></li><li><a href="#docker-swarm-offline-air-gapped">Offline / air-gapped</a></li><li><a href="#docker-swarm-high-availability-multi-node">High availability (multi-node)</a></li><li><a href="#docker-swarm-external-mongodb-clickhouse-victoriametrics">External MongoDB / ClickHouse / VictoriaMetrics</a></li><li><a href="#docker-swarm-upgrade-sh-rolling-update">upgrade.sh — rolling update</a></li><li><a href="#docker-swarm-uninstall-sh-remove-the-stack">uninstall.sh — remove the stack</a></li><li><a href="#docker-swarm-port-atlas">Port atlas</a></li><li><a href="#docker-swarm-how-it-differs-from-the-bare-metal-installer">How it differs from the bare-metal installer</a></li><li><a href="#docker-swarm-notes-limitations">Notes &amp; limitations</a></li></ol></aside></div></div><div class="path-panel" id="panel-edge-host" role="tabpanel" aria-labelledby="sign-edge-host" hidden><div class="band band-pale"><div class="wrap band-row"><span class="band-q2" id="q-edge-host">Which setup?</span><div class="segs" role="tablist" aria-labelledby="q-edge-host"><button type="button" class="seg" role="tab" id="seg-edge-host-v1" aria-selected="true" aria-controls="edge-host-v1" tabindex="0">Production</button><button type="button" class="seg" role="tab" id="seg-edge-host-v2" aria-selected="false" aria-controls="edge-host-v2" tabindex="-1">OpenStack</button><button type="button" class="seg" role="tab" id="seg-edge-host-v3" aria-selected="false" aria-controls="edge-host-v3" tabindex="-1">With BGP (FRR)</button><button type="button" class="seg" role="tab" id="seg-edge-host-v4" aria-selected="false" aria-controls="edge-host-v4" tabindex="-1">With Shield audit + metrics</button></div></div></div><div class="wrap path-body"><div class="path-main"><div class="quick" id="edge-host-quick-start"><div class="variant-pre"><p>
+                <p class="ref-links"><a href="https://github.com/CloudNativeWorks/elchi-archive/blob/main/deploy/docker/README.md">Full README</a> <a href="https://github.com/CloudNativeWorks/elchi-archive/tree/main/deploy/docker">Source</a></p></section></div></div><aside class="path-aside"><p class="aside-title" id="inst-docker-swarm">This path installs</p><dl class="installs" aria-labelledby="inst-docker-swarm"><dt>Elchi Backend</dt><dd>v1.9.3-v0.15.0-envoy1.39.4</dd><dt>Elchi UI</dt><dd>v1.8.3</dd><dt>Envoy</dt><dd>envoyproxy/envoy:v1.39.4</dd><dt>Elchi GSLB (CoreDNS)</dt><dd>v0.1.4</dd><dt>Elchi Collector</dt><dd>v0.2.0</dd></dl><p class="installs-note">Image tags pinned in <code>deploy/docker/versions.env</code>.</p><p class="aside-title" id="need-docker-swarm">You need</p><ul class="need" aria-labelledby="need-docker-swarm"><li>Any Linux host with root (sudo)</li><li>Docker is optional: get.sh installs Docker Engine and the tools it needs</li></ul><p class="aside-title" id="idx-docker-swarm">On this path</p><ol class="path-index" aria-labelledby="idx-docker-swarm"><li><a href="#docker-swarm-quick-start">Quick start</a></li><li><a href="#docker-swarm-how-it-works">How it works</a></li><li><a href="#docker-swarm-install-sh-full-flag-reference">install.sh — full flag reference</a></li><li><a href="#docker-swarm-what-runs">What runs</a></li><li><a href="#docker-swarm-editing-config-after-install-no-reinstall">Editing config after install (no reinstall)</a></li><li><a href="#docker-swarm-offline-air-gapped">Offline / air-gapped</a></li><li><a href="#docker-swarm-high-availability-multi-node">High availability (multi-node)</a></li><li><a href="#docker-swarm-external-mongodb-clickhouse-victoriametrics">External MongoDB / ClickHouse / VictoriaMetrics</a></li><li><a href="#docker-swarm-upgrade-sh-rolling-update">upgrade.sh — rolling update</a></li><li><a href="#docker-swarm-uninstall-sh-remove-the-stack">uninstall.sh — remove the stack</a></li><li><a href="#docker-swarm-port-atlas">Port atlas</a></li><li><a href="#docker-swarm-how-it-differs-from-the-bare-metal-installer">How it differs from the bare-metal installer</a></li><li><a href="#docker-swarm-notes-limitations">Notes &amp; limitations</a></li></ol></aside></div></div><div class="path-panel" id="panel-edge-host" role="tabpanel" aria-labelledby="sign-edge-host" hidden><div class="band band-pale"><div class="wrap band-row"><span class="band-q2" id="q-edge-host">Which setup?</span><div class="segs" role="tablist" aria-labelledby="q-edge-host"><button type="button" class="seg" role="tab" id="seg-edge-host-v1" aria-selected="true" aria-controls="edge-host-v1" tabindex="0">Production</button><button type="button" class="seg" role="tab" id="seg-edge-host-v2" aria-selected="false" aria-controls="edge-host-v2" tabindex="-1">OpenStack</button><button type="button" class="seg" role="tab" id="seg-edge-host-v3" aria-selected="false" aria-controls="edge-host-v3" tabindex="-1">With BGP (FRR)</button><button type="button" class="seg" role="tab" id="seg-edge-host-v4" aria-selected="false" aria-controls="edge-host-v4" tabindex="-1">With Shield audit + metrics</button></div></div></div><div class="wrap path-body"><div class="path-main"><div class="quick" id="edge-host-quick-start"><div class="variant-pre"><p>
                     <code>get.sh</code> resolves the <strong>newest published</strong> elchi-client
                     from this mirror, verifies <code>elchi-install.sh</code> against
                     <code>index.json</code>&rsquo;s sha256 and runs it &mdash; no version to keep up to

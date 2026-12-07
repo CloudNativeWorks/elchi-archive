@@ -26,10 +26,10 @@
 # elchi-backend — one or more full variant asset tags, comma-separated.
 # Each tag is the release-asset basename; the GitHub release tag is
 # derived per-variant (e.g. elchi-v1.6.20-... → release v1.6.20).
-ELCHI_DEFAULT_BACKEND_VARIANTS="elchi-v1.9.2-v0.15.0-envoy1.39.4"
+ELCHI_DEFAULT_BACKEND_VARIANTS="elchi-v1.9.3-v0.15.0-envoy1.39.4"
 
 # elchi UI bundle (static web assets served by nginx).
-ELCHI_DEFAULT_UI_VERSION="v1.8.1"
+ELCHI_DEFAULT_UI_VERSION="v1.8.3"
 
 # Envoy proxy binary (served from the elchi-archive release mirror).
 ELCHI_DEFAULT_ENVOY_VERSION="v1.39.4"

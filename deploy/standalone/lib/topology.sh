@@ -441,7 +441,7 @@ topology::compute() {
 #     Envoy proxy:          v1.39.4
 #     CoreDNS GSLB plugin:  v0.1.4
 #     Backend variants:
-#       - elchi-v1.9.2-v0.15.0-envoy1.39.4
+#       - elchi-v1.9.3-v0.15.0-envoy1.39.4
 #       - elchi-v1.9.2-v0.15.0-envoy1.40.2
 #   Plan:
 #     Node 1 (10.0.0.10) — M1
@@ -449,8 +449,8 @@ topology::compute() {
 #       registry:      :9090
 #       envoy:         :443 (public, TLS), :8080 (internal, plaintext)
 #       nginx (UI):    127.0.0.1:8081
-#       controller × 2 (elchi-v1.9.2-v0.15.0-envoy1.39.4) ports 18001/19001, 18002/19002
-#       control-plane × 2 (elchi-v1.9.2-v0.15.0-envoy1.39.4) ports 28001, 28002
+#       controller × 2 (elchi-v1.9.3-v0.15.0-envoy1.39.4) ports 18001/19001, 18002/19002
+#       control-plane × 2 (elchi-v1.9.3-v0.15.0-envoy1.39.4) ports 28001, 28002
 #       control-plane × 2 (elchi-v1.9.2-v0.15.0-envoy1.40.2) ports 28003, 28004
 #       ...
 #     Node 2 (10.0.0.11)

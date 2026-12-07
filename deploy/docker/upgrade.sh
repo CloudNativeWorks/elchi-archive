@@ -7,8 +7,8 @@
 # every changed service. So an upgrade is just install.sh re-run with the new
 # --*-version flags.
 #
-#   upgrade.sh --main-address=elchi.example.com --ui-version=v1.8.1 \
-#              --backend-version=v1.9.2-v0.15.0-envoy1.39.4
+#   upgrade.sh --main-address=elchi.example.com --ui-version=v1.8.3 \
+#              --backend-version=v1.9.3-v0.15.0-envoy1.39.4
 #
 set -Eeuo pipefail
 ELCHI_DOCKER_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)
