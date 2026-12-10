@@ -548,6 +548,26 @@
   ],
   "backend_releases": [
     {
+      "version": "v1.9.4",
+      "date": "2026-12-10T16:10:56Z",
+      "binaries": [
+        {
+          "name": "elchi-v1.9.4-v0.15.0-envoy1.39.4",
+          "type": "binary",
+          "description": "elchi-backend control-plane variant elchi-v1.9.4-v0.15.0-envoy1.39.4",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-backend-v1.9.4/elchi-v1.9.4-v0.15.0-envoy1.39.4",
+          "sha256": "196254ee0ba2af6c2465c697d24af91def1e0036c8ab978f0345493dd95f7518"
+        },
+        {
+          "name": "elchi-v1.9.4-v0.15.0-envoy1.40.2",
+          "type": "binary",
+          "description": "elchi-backend control-plane variant elchi-v1.9.4-v0.15.0-envoy1.40.2",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-backend-v1.9.4/elchi-v1.9.4-v0.15.0-envoy1.40.2",
+          "sha256": "33f06cada81963ef4eeb5df23a907404c8d0e8450d98bae71372ceadf6ec55ad"
+        }
+      ]
+    },
+    {
       "version": "v1.9.3",
       "date": "2026-12-06T16:58:00Z",
       "binaries": [
