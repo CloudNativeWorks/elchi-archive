@@ -335,10 +335,15 @@ jobs:
         uses: actions/upload-pages-artifact@v4
         with:
           path: '.'
+          # Per-attempt name: "Re-run failed jobs" keeps the earlier attempt's
+          # artifact, and deploy-pages refuses two artifacts with the same name.
+          name: github-pages-${{ github.run_attempt }}
 
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
 
       # The shield binary rides inside this release, so a new shield is only
       # "published" once this index is live: tell build-crs-bundle.yml to
