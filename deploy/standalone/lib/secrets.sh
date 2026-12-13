@@ -61,7 +61,7 @@ secrets::generate() {
   else
     log::info "minting fresh secrets"
     local jwt_secret mongo_app_pwd mongo_root_pwd gslb_secret grafana_pwd
-    local clickhouse_pwd collector_hash_salt
+    local clickhouse_pwd clickhouse_edge_pwd collector_hash_salt
     # 32-byte hex (256 bit) for everything that goes through HMAC / Argon2;
     # alnum form (avoid special chars) for mongo / clickhouse passwords
     # because their connection-URI parsers are finicky about embedded
@@ -71,6 +71,7 @@ secrets::generate() {
     mongo_root_pwd=$(rand_alnum 40)
     gslb_secret=$(rand_alnum 48)
     clickhouse_pwd=$(rand_alnum 40)
+    clickhouse_edge_pwd=$(rand_alnum 40)
     collector_hash_salt=$(rand_hex 32)
     # Grafana admin password — short alnum, easier for operators to type.
     # Operator can override via --grafana-password=... at install time.
@@ -106,6 +107,9 @@ ELCHI_GRAFANA_PASSWORD=${grafana_pwd}
 # correlation, so it is minted once and preserved.
 ELCHI_CLICKHOUSE_USERNAME=elchi
 ELCHI_CLICKHOUSE_PASSWORD=${clickhouse_pwd}
+# The edges' least-privilege ClickHouse user (elchi_edge): its DSN is pushed
+# to the edges' sidecars from the UI (controller CLICKHOUSE_EDGE_*).
+ELCHI_CLICKHOUSE_EDGE_PASSWORD=${clickhouse_edge_pwd}
 ELCHI_COLLECTOR_HASH_SALT=${collector_hash_salt}
 EOF
     chmod 0600 "${out}.tmp"
@@ -140,6 +144,7 @@ secrets::ensure_collector_secrets() {
   }
   _ensure_one ELCHI_CLICKHOUSE_USERNAME elchi
   _ensure_one ELCHI_CLICKHOUSE_PASSWORD "$(rand_alnum 40)"
+  _ensure_one ELCHI_CLICKHOUSE_EDGE_PASSWORD "$(rand_alnum 40)"
   _ensure_one ELCHI_COLLECTOR_HASH_SALT "$(rand_hex 32)"
   unset -f _ensure_one
   if [ "$appended" = "1" ]; then

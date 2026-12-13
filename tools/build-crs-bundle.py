@@ -35,7 +35,18 @@ Subcommands:
   entry    --crs-version vX.Y.Z --release-dir DIR --repo OWNER/NAME --tag TAG
            --compat FILE --manifest FILE --out FILE
            Writes the standalone manifest (bundle manifest + compatibility) and the
-           crs_releases index entry (sha256 of every asset in DIR).
+           crs_releases index entry (sha256 of every asset in DIR). A compat file
+           carrying impact_regressions passes them on to both.
+  revoke   --compat FILE --crs-version vX.Y.Z --revocations FILE
+           Applies crs-revocations.json to a compat file (or a standalone manifest):
+           a shield the matrix proved compiles the bundle, but which a published
+           revocation names for this CRS version, moves from compatible_shield to
+           incompatible_shield with the revocation's reason. Edits FILE in place;
+           prints {"revoked": [...]}.
+  regressions --report NEW --previous PREV [--level 1]
+           The ordinary requests (corpus categories client and api) the previous
+           release's measured impact lets through and NEW blocks at the paranoia
+           level; prints {"impact_regressions": [...]}.
 
 Stdlib only; run with `python3 -I`.
 """
@@ -283,6 +294,67 @@ def compat(args):
     sys.exit(1 if failed else 0)
 
 
+def revoke(args):
+    """Move the shields a revocation names out of compatible_shield.
+
+    A revocation is what the compile-only matrix could not see: a shield that
+    compiles a bundle and still breaks every request with it (CRS 4.31's rule
+    911100 looks a method up as |GET|; shields before v1.4.0 write the allowed
+    list bare, so every request scores and is blocked). It applies to every
+    CRS version at or above crs_from (and at or below crs_until, if set), for
+    every shield below shields_below.
+    """
+    data = json.load(open(args.compat))
+    rules = json.load(open(args.revocations)).get("revocations", [])
+    crs = version_key(args.crs_version)
+    revoked = []
+    for r in rules:
+        if crs < version_key(r["crs_from"]):
+            continue
+        if r.get("crs_until") and crs > version_key(r["crs_until"]):
+            continue
+        below = version_key(r["shields_below"])
+        keep = []
+        for label in data.get("compatible_shield", []):
+            if version_key(label) < below:
+                revoked.append(label)
+                data.setdefault("incompatible_shield", []).append({
+                    "shield": label,
+                    "coraza": data.get("coraza_tested", {}).get(label, "unknown"),
+                    "error": "revoked: " + r["reason"],
+                })
+            else:
+                keep.append(label)
+        data["compatible_shield"] = keep
+    if revoked:
+        with open(args.compat, "w") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+    print(json.dumps({"revoked": revoked}))
+
+
+IMPACT_GATE_CATEGORIES = ("client", "api")
+
+
+def regressions(args):
+    """Ordinary requests the previous release passes and this one blocks."""
+    new = json.load(open(args.report))
+    prev = json.load(open(args.previous))
+    level = str(args.level)
+    passed = {c["id"]: c["levels"].get(level, {}).get("action") == "pass" for c in prev.get("cases", [])}
+    out = []
+    for c in new.get("cases", []):
+        if c.get("category") not in IMPACT_GATE_CATEGORIES:
+            continue
+        lv = c["levels"].get(level, {})
+        if lv.get("action") != "block" or not passed.get(c["id"]):
+            continue
+        rules = ([lv["hard"]] if lv.get("hard") else []) + [x["id"] for x in lv.get("rules", [])]
+        out.append({"id": c["id"], "category": c["category"], "title": c.get("title", ""),
+                    "paranoia_level": int(level), "rules": rules, "from": prev.get("crs_version", "")})
+    print(json.dumps({"impact_regressions": out}, indent=2))
+
+
 def version_key(v):
     v = v[1:] if v[:1] in "vV" else v
     core, _, suffix = v.partition("-")
@@ -306,6 +378,8 @@ def entry(args):
     standalone["compatible_shield"] = compat_data.get("compatible_shield", [])
     standalone["incompatible_shield"] = compat_data.get("incompatible_shield", [])
     standalone["coraza_tested"] = compat_data.get("coraza_tested", {})
+    if "impact_regressions" in compat_data:
+        standalone["impact_regressions"] = compat_data["impact_regressions"]
     standalone["bundle_manifest_sha256"] = bundle_manifest_sha
     with open(os.path.join(args.release_dir, MANIFEST), "w") as f:
         json.dump(standalone, f, indent=2)
@@ -340,6 +414,8 @@ def entry(args):
         "coraza_tested": standalone["coraza_tested"],
         "files": files,
     }
+    if "impact_regressions" in standalone:
+        ent["impact_regressions"] = standalone["impact_regressions"]
     with open(args.out, "w") as f:
         json.dump(ent, f, indent=2)
         f.write("\n")
@@ -380,6 +456,16 @@ def main():
     e.add_argument("--out", required=True)
     e.add_argument("--date")
     e.set_defaults(fn=entry)
+    r = sub.add_parser("revoke")
+    r.add_argument("--compat", required=True, help="compat.json or a standalone manifest.json, edited in place")
+    r.add_argument("--crs-version", required=True)
+    r.add_argument("--revocations", required=True)
+    r.set_defaults(fn=revoke)
+    g = sub.add_parser("regressions")
+    g.add_argument("--report", required=True)
+    g.add_argument("--previous", required=True)
+    g.add_argument("--level", type=int, default=1)
+    g.set_defaults(fn=regressions)
     args = ap.parse_args()
     args.fn(args)
 

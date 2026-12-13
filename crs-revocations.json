@@ -1,0 +1,10 @@
+{
+  "about": "Shield builds the compile-only compatibility matrix proves for a CRS bundle but that still break traffic with it. tools/build-crs-bundle.py revoke moves them from compatible_shield to incompatible_shield (build job and tools/crs-retest.sh); the control plane then refuses to activate the bundle on a fleet running them.",
+  "revocations": [
+    {
+      "crs_from": "v4.31.0",
+      "shields_below": "v1.4.0",
+      "reason": "blocks every request: CRS 4.31 rule 911100 looks the method up as |GET| and shield builds before v1.4.0 write tx.allowed_methods bare (crs_impact_v4.31.0.json measured by v1.3.2: 124 of 149 cases blocked by 911100 at PL1; update elchi-shield to v1.4.0)"
+    }
+  ]
+}

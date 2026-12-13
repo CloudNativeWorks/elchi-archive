@@ -17,7 +17,9 @@
 #             matrix, merge the verdicts into the standalone manifest, re-sign
 #             SHA256SUMS, regenerate the entry; the caller uploads the
 #             changed assets (printed as `upload=...`), the impact report too
-#             when its measurement changed.
+#             when its measurement changed. A published revocation
+#             (crs-revocations.json) that moves a shield out of
+#             compatible_shield is a retest too (no matrix run needed).
 #   impact    the matrix is complete but the CRS impact report
 #             (crs_impact_<v>.json, tools/crs-impact.sh with the newest shield
 #             at or above IMPACT_SHIELD_FLOOR) is missing or measures something
@@ -94,14 +96,24 @@ m["incompatible_shield"] = m.get("incompatible_shield", []) + [i for i in n["inc
 m.setdefault("coraza_tested", {}).update(n["coraza_tested"])
 json.dump(m, open(sys.argv[1], "w"), indent=2); open(sys.argv[1], "a").write("\n")
 PY
-elif [[ $impact_changed == yes ]]; then
+fi
+# Published revocations: a shield the matrix proved compiles the bundle but
+# which breaks traffic with it leaves compatible_shield (it never returns: it
+# has a verdict now, so no later retest runs it again).
+revoked=$(python3 -I "$HERE/tools/build-crs-bundle.py" revoke --compat "$REL/manifest.json" --crs-version "$VERSION" \
+  --revocations "${CRS_REVOCATIONS:-$HERE/crs-revocations.json}" | python3 -I -c 'import json,sys; print(" ".join(json.load(sys.stdin)["revoked"]))')
+if [[ -n $revoked ]]; then
+  echo "revoked=$revoked"
+  mode=retest
+elif [[ $mode == noop && $impact_changed == yes ]]; then
   mode=impact
-elif [[ $has_sha == no ]]; then
+elif [[ $mode == noop && $has_sha == no ]]; then
   mode=backfill
 fi
 if [[ $mode == noop ]]; then echo "mode=noop"; exit 0; fi
 
-python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); json.dump({k: m.get(k, [] if k != "coraza_tested" else {}) for k in ("compatible_shield","incompatible_shield","coraza_tested")}, open(sys.argv[2],"w"))' "$REL/manifest.json" "$ROOT/compat.json"
+# impact_regressions (recorded when the version was built) are carried over as they are.
+python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); c={k: m.get(k, [] if k != "coraza_tested" else {}) for k in ("compatible_shield","incompatible_shield","coraza_tested")}; c.update({"impact_regressions": m["impact_regressions"]} if "impact_regressions" in m else {}); json.dump(c, open(sys.argv[2],"w"))' "$REL/manifest.json" "$ROOT/compat.json"
 date_args=(); [[ -n $old_date ]] && date_args=(--date "$old_date")
 # entry reads the fingerprint from the tar itself; --manifest only feeds built_from/files.
 python3 -I "$HERE/tools/build-crs-bundle.py" entry --crs-version "$VERSION" --release-dir "$REL" --repo "$REPO" --tag "$TAG" \

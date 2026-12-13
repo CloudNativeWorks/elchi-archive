@@ -11,6 +11,8 @@ on:
       - 'tools/build-crs-bundle.py'
       - 'tools/crs-test.sh'
       - 'tools/crs-retest.sh'
+      - 'tools/crs-impact.sh'
+      - 'crs-revocations.json'
       - 'tools/index-upsert.py'
       - 'tools/parse_coraza_rules.py'
       - '.github/workflows/build-crs-bundle.yml'
@@ -21,6 +23,8 @@ on:
       - 'tools/build-crs-bundle.py'
       - 'tools/crs-test.sh'
       - 'tools/crs-retest.sh'
+      - 'tools/crs-impact.sh'
+      - 'crs-revocations.json'
       - 'tools/index-upsert.py'
       - 'tools/parse_coraza_rules.py'
   workflow_dispatch:

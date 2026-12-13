@@ -296,6 +296,15 @@ backend::_render_config_prod_yaml() {
   if [ "${ELCHI_INSTALL_COLLECTOR:-1}" = "1" ]; then
     clickhouse_uri=$(clickhouse::resolve_uri)
   fi
+  # The edges' ClickHouse (the UI's default DSN for shield audit and the AI
+  # gateway's usage): the least-privilege elchi_edge user behind the front
+  # door's :19000 proxy, which exists only with a local ClickHouse. Unset
+  # (external ClickHouse, no collector, no main address): the UI asks.
+  local ch_edge_host="" ch_edge_pwd=""
+  if [ "${ELCHI_INSTALL_COLLECTOR:-1}" = "1" ] && [ "${ELCHI_CLICKHOUSE_MODE:-local}" != "external" ] && [ -n "${ELCHI_MAIN_ADDRESS:-}" ]; then
+    ch_edge_host="${ELCHI_MAIN_ADDRESS}:${ELCHI_PORT_CLICKHOUSE_PROXY:-19000}"
+    ch_edge_pwd=$(secrets::value ELCHI_CLICKHOUSE_EDGE_PASSWORD)
+  fi
 
   cat > "${out}.tmp" <<EOF
 # Managed by elchi-stack installer. Backend reads this YAML via viper
@@ -378,6 +387,12 @@ CLICKHOUSE_ROLLUP_1D: "api_events_1d"
 CLICKHOUSE_CONNECT_TIMEOUT_SEC: 5
 CLICKHOUSE_QUERY_TIMEOUT_SEC: 30
 CLICKHOUSE_MAX_OPEN_CONNS: 50
+# The edges' ClickHouse (UI default DSN for elchi-shield / elchi-ai-gateway).
+CLICKHOUSE_EDGE_HOST_PORT: "${ch_edge_host}"
+CLICKHOUSE_EDGE_DATABASE: "${ELCHI_CLICKHOUSE_DATABASE:-elchi}"
+CLICKHOUSE_EDGE_USER: "${ch_edge_host:+elchi_edge}"
+CLICKHOUSE_EDGE_PASSWORD: "${ch_edge_pwd}"
+CLICKHOUSE_EDGE_TLS: false
 CLICKHOUSE_MAX_IDLE_CONNS: 20
 CLICKHOUSE_CONN_MAX_LIFETIME_MIN: 60
 

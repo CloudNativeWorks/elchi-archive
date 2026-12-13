@@ -50,6 +50,9 @@ secrets::mint() {
   secrets::_ensure        ELCHI_GSLB_SECRET           rand_alnum 48
   secrets::_ensure_literal ELCHI_CLICKHOUSE_USERNAME  elchi
   secrets::_ensure        ELCHI_CLICKHOUSE_PASSWORD   rand_alnum 40
+  # The edges' least-privilege ClickHouse user (elchi_edge): its DSN is pushed
+  # to the edges' sidecars from the UI (controller CLICKHOUSE_EDGE_*).
+  secrets::_ensure        ELCHI_CLICKHOUSE_EDGE_PASSWORD rand_alnum 40
   secrets::_ensure        ELCHI_COLLECTOR_HASH_SALT   rand_hex 32
 
   # Grafana admin — username + password (operator-overridable). Username is

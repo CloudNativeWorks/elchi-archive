@@ -191,6 +191,11 @@ render::config_prod() {
 
   local clickhouse_uri=""
   [ "${ELCHI_INSTALL_COLLECTOR:-1}" = "1" ] && clickhouse_uri=$(render::_clickhouse_uri)
+  local ch_edge_host="" ch_edge_pwd=""
+  if [ "${ELCHI_INSTALL_COLLECTOR:-1}" = "1" ] && [ "${ELCHI_CLICKHOUSE_MODE:-local}" != "external" ] && [ -n "${ELCHI_MAIN_ADDRESS:-}" ]; then
+    ch_edge_host="${ELCHI_MAIN_ADDRESS}:${PORT_CLICKHOUSE_NATIVE:-9000}"
+    ch_edge_pwd=$(sec ELCHI_CLICKHOUSE_EDGE_PASSWORD)
+  fi
 
   cat > "$out" <<EOF
 # Managed by the elchi Docker Swarm installer. Per-variant copy: ${variant}
@@ -239,6 +244,14 @@ MONGODB_AUTH_MECHANISM: "${auth_mech}"
 
 CLICKHOUSE_URI: "${clickhouse_uri}"
 CLICKHOUSE_DATABASE: "${ELCHI_CLICKHOUSE_DATABASE:-elchi}"
+# The edges' ClickHouse (UI default DSN for elchi-shield / elchi-ai-gateway):
+# the elchi_edge user on the host's native port, which the operator makes
+# reachable from the edges (README). Empty: the UI asks for a DSN.
+CLICKHOUSE_EDGE_HOST_PORT: "${ch_edge_host}"
+CLICKHOUSE_EDGE_DATABASE: "${ELCHI_CLICKHOUSE_DATABASE:-elchi}"
+CLICKHOUSE_EDGE_USER: "${ch_edge_host:+elchi_edge}"
+CLICKHOUSE_EDGE_PASSWORD: "${ch_edge_pwd}"
+CLICKHOUSE_EDGE_TLS: false
 CLICKHOUSE_TABLE: "${ELCHI_CLICKHOUSE_TABLE:-api_events_raw}"
 CLICKHOUSE_ROLLUP_1M: "api_events_1m"
 CLICKHOUSE_ROLLUP_1H: "api_events_1h"
@@ -976,6 +989,38 @@ EOF
 }
 
 # ----- ClickHouse config + init -------------------------------------------
+# render::_ch_edge_user_xml <db> <sha256> — the edges' least-privilege user
+# (elchi-shield audit, elchi-ai-gateway usage + request log). Same grant set
+# as the standalone installer (deploy/standalone/lib/clickhouse.sh,
+# clickhouse::_edge_user_xml): elchi-e2e FINDINGS F127 Round C2 — the edges'
+# sidecars create and migrate their own tables and rollup views with it; it
+# cannot read request content or request paths.
+render::_ch_edge_user_xml() {
+  local db=$1 sha=$2 t v
+  printf '        <elchi_edge>\n'
+  printf '            <password_sha256_hex>%s</password_sha256_hex>\n' "$sha"
+  printf '            <networks><ip>::/0</ip></networks>\n'
+  printf '            <profile>default</profile>\n            <quota>default</quota>\n'
+  printf '            <access_management>0</access_management>\n            <grants>\n'
+  for t in elchi_shield_audit elchi_shield_audit_1m \
+           elchi_ai_gateway_usage elchi_ai_gateway_usage_1h \
+           elchi_ai_gateway_requests elchi_ai_gateway_requests_1h \
+           elchi_ai_gateway_mcp_calls elchi_ai_gateway_mcp_calls_1h \
+           elchi_ai_gateway_decisions elchi_ai_gateway_upstream elchi_ai_gateway_rollups; do
+    printf '                <query>GRANT INSERT, CREATE TABLE, ALTER ADD COLUMN, ALTER ADD INDEX, ALTER MODIFY TTL ON %s.%s</query>\n' "$db" "$t"
+  done
+  for v in elchi_shield_audit_1m_mv elchi_ai_gateway_usage_1h_mv elchi_ai_gateway_requests_1h_mv elchi_ai_gateway_mcp_calls_1h_mv; do
+    printf '                <query>GRANT CREATE VIEW ON %s.%s</query>\n' "$db" "$v"
+  done
+  for t in elchi_ai_gateway_usage elchi_ai_gateway_mcp_calls elchi_shield_audit_1m \
+           elchi_ai_gateway_usage_1h elchi_ai_gateway_requests_1h elchi_ai_gateway_mcp_calls_1h elchi_ai_gateway_rollups; do
+    printf '                <query>GRANT SELECT ON %s.%s</query>\n' "$db" "$t"
+  done
+  printf '                <query>GRANT SELECT(ts, project_id, node_id, engine, action, severity) ON %s.elchi_shield_audit</query>\n' "$db"
+  printf '                <query>GRANT SELECT(ts, project, gateway, provider, request_model, consumer, status, duration_ms) ON %s.elchi_ai_gateway_requests</query>\n' "$db"
+  printf '            </grants>\n        </elchi_edge>\n'
+}
+
 render::clickhouse() {
   [ "${ELCHI_INSTALL_COLLECTOR:-1}" = "1" ] || return 0
   [ "${ELCHI_CLICKHOUSE_MODE:-local}" = "external" ] && return 0
@@ -1007,6 +1052,7 @@ render::clickhouse() {
             <quota>default</quota>
             <access_management>0</access_management>
         </${user}>
+$(render::_ch_edge_user_xml "$db" "$(printf '%s' "$(sec ELCHI_CLICKHOUSE_EDGE_PASSWORD)" | sha256sum | awk '{print $1}')")
     </users>
 </clickhouse>
 EOF

@@ -11,6 +11,8 @@
 #   tools/crs-test.sh backfill            # A-08: crs-retest.sh backfills bundle_manifest_sha256 (noop after)
 #   tools/crs-test.sh impact              # A-09: crs-impact.sh picks the newest shield ≥ the floor, measures, compares; entry type impact
 #   tools/crs-test.sh impact-retest       # A-10: crs-retest.sh publishes a missing / changed impact report, re-signed; noop after
+#   tools/crs-test.sh revoke              # A-11: crs-revocations.json moves a proven-but-broken shield out of compatible_shield (build + retest)
+#   tools/crs-test.sh regressions         # A-12: requests the previous release passes and this one blocks → impact_regressions (entry, manifest, kept by a retest)
 #
 # Needs: python3, go (for the module cache + a shield build), the sibling
 # elchi-shield checkout (SHIELD_DIR), network for the upstream zip (cached in
@@ -382,6 +384,108 @@ PY
   rm -rf "$GNUPGHOME"; unset GNUPGHOME
 }
 
+step_revoke(){
+  echo "== revoke: crs-revocations.json moves a shield the matrix proved but that breaks traffic (A-11) =="
+  local c res
+  # The published file: CRS 4.31 and later × shield before v1.4.0 (rule 911100 method format).
+  python3 -I - "$HERE/crs-revocations.json" <<'PY' && ok "the published revocation names CRS ≥ v4.31.0 × shield < v1.4.0 with its reason" || bad "crs-revocations.json content"
+import json, sys
+r = json.load(open(sys.argv[1]))["revocations"]
+assert any(x["crs_from"] == "v4.31.0" and x["shields_below"] == "v1.4.0" and "911100" in x["reason"] for x in r), r
+PY
+  c="$WORK/rv-compat.json"
+  for v in v4.30.0 v4.31.0 v4.32.0; do
+    echo '{"compatible_shield":["v1.10.0","v1.4.0","v1.3.2","v1.2.1"],"incompatible_shield":[{"shield":"v0.9.0","coraza":"v3.7.0","error":"refused"}],"coraza_tested":{"v1.10.0":"v3.8.1","v1.4.0":"v3.8.1","v1.3.2":"v3.8.1","v1.2.1":"v3.8.1"}}' > "$c"
+    res=$(builder revoke --compat "$c" --crs-version "$v" --revocations "$HERE/crs-revocations.json")
+    if [[ $v == v4.30.0 ]]; then
+      [[ $res == '{"revoked": []}' ]] && python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))["compatible_shield"]==["v1.10.0","v1.4.0","v1.3.2","v1.2.1"]' "$c" \
+        && ok "$v: before the revocation's range, nothing moves" || bad "$v: $res"
+    else
+      python3 -I - "$c" "$res" <<'PY' && ok "$v: v1.3.2 and v1.2.1 move to incompatible_shield with the reason; v1.4.0 and v1.10.0 (by version, not text) stay" || bad "$v: $res"
+import json, sys
+m = json.load(open(sys.argv[1])); out = json.loads(sys.argv[2])
+assert sorted(out["revoked"]) == ["v1.2.1", "v1.3.2"], out
+assert m["compatible_shield"] == ["v1.10.0", "v1.4.0"], m["compatible_shield"]
+inc = {i["shield"]: i for i in m["incompatible_shield"]}
+assert inc["v0.9.0"]["error"] == "refused"
+assert inc["v1.3.2"]["error"].startswith("revoked: blocks every request") and inc["v1.3.2"]["coraza"] == "v3.8.1"
+PY
+    fi
+  done
+  # Through tools/crs-retest.sh: a published release that lists the revoked
+  # shield as compatible is retested (no matrix run: both shields have a
+  # verdict), the manifest re-signed and uploaded, the entry regenerated.
+  local out rel root idx sh rf; out="$WORK/rv"; build_once "$out" >/dev/null
+  rel="$WORK/rv-release"; root="$WORK/rv-root"; idx="$WORK/rv-idx"; sh="$WORK/rv-shields"; mkdir -p "$rel" "$root" "$idx" "$sh"
+  export FAKE_CALLS="$WORK/rv-calls"; : > "$FAKE_CALLS"
+  fake_shield "$sh/v1.3.2" v1.3.2; fake_shield "$sh/v1.4.0" v1.4.0
+  export GNUPGHOME; GNUPGHOME=$(mktemp -d); chmod 700 "$GNUPGHOME"; export GPG_PASSPHRASE=crs-test
+  gpg --batch --quiet --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" --quick-gen-key "crs-test <crs-test@example.invalid>" default default never 2>/dev/null
+  cp "$out/crs-bundle-$CRS_VERSION.tar.gz" "$rel/"
+  echo '[]' > "$rel/crs_rules_coreruleset_$CRS_VERSION.json"; echo '{}' > "$rel/crs_rules_coreruleset_${CRS_VERSION}_metadata.json"
+  python3 -I - "$out/$CRS_VERSION/manifest.json" "$rel/manifest.json" <<'PY'
+import json, sys
+m = json.load(open(sys.argv[1])); m["compatible_shield"] = ["v1.4.0", "v1.3.2"]; m["incompatible_shield"] = []; m["coraza_tested"] = {"v1.4.0": "v3.8.1", "v1.3.2": "v3.8.1"}
+m["impact_regressions"] = [{"id": "client-curl", "category": "client", "title": "curl", "paranoia_level": 1, "rules": ["911100"], "from": "v0.0.1"}]
+json.dump(m, open(sys.argv[2], "w"), indent=2); open(sys.argv[2], "a").write("\n")
+PY
+  python3 -I -c 'import json,sys; m=json.load(open(sys.argv[1])); json.dump({k: m[k] for k in ("compatible_shield","incompatible_shield","coraza_tested","impact_regressions")}, open(sys.argv[2],"w"))' "$rel/manifest.json" "$WORK/rv-c.json"
+  (cd "$rel" && sha256sum crs-bundle-*.tar.gz manifest.json crs_rules_coreruleset_* > SHA256SUMS && gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" --armor --detach-sign --output SHA256SUMS.asc SHA256SUMS)
+  builder entry --crs-version "$CRS_VERSION" --release-dir "$rel" --repo CloudNativeWorks/elchi-archive --tag "crs-$CRS_VERSION" --compat "$WORK/rv-c.json" --manifest "$out/$CRS_VERSION/manifest.json" --out "$WORK/rv-entry.json" --date 2025-12-24T00:00:00Z >/dev/null
+  python3 -I -c 'import json,sys; json.dump({"crs_releases":[json.load(open(sys.argv[1]))]}, open(sys.argv[2],"w"), indent=2)' "$WORK/rv-entry.json" "$idx/index.json"
+  # A revocation for the version under test (the published one starts at v4.31.0).
+  rf="$WORK/rv-revocations.json"
+  echo '{"revocations":[{"crs_from":"'"$CRS_VERSION"'","shields_below":"v1.4.0","reason":"test revocation"}]}' > "$rf"
+  res=$(cd "$idx" && CRS_REVOCATIONS="$rf" IMPACT_SHIELD_FLOOR=v9.0.0 bash "$HERE/tools/crs-retest.sh" "$CRS_VERSION" "$rel" "$root" "$sh" index.json entries) || { bad "crs-retest.sh revoke run: $res"; return; }
+  [[ $res == *"revoked=v1.3.2"* && $res == *"mode=retest"* && $res == *"upload=$rel/manifest.json $rel/SHA256SUMS $rel/SHA256SUMS.asc"* ]] \
+    && ok "a revocation → mode=retest, uploads the manifest and the checksums" || bad "retest: $res"
+  [[ ! -s $FAKE_CALLS ]] && ok "no shield ran (both had a verdict)" || bad "calls: $(tr '\n' ' ' < "$FAKE_CALLS")"
+  python3 -I - "$rel/manifest.json" "$idx/entries/$CRS_VERSION.json" "$idx/index.json" "$CRS_VERSION" <<'PY' && ok "manifest and entry: v1.3.2 revoked with the reason, impact_regressions kept, tarball sha and date unchanged" || bad "revoked content"
+import json, sys
+m = json.load(open(sys.argv[1])); e = json.load(open(sys.argv[2])); old = json.load(open(sys.argv[3]))["crs_releases"][0]; ver = sys.argv[4]
+for x in (m, e):
+    assert x["compatible_shield"] == ["v1.4.0"], x["compatible_shield"]
+    assert [i["shield"] for i in x["incompatible_shield"]] == ["v1.3.2"] and x["incompatible_shield"][0]["error"] == "revoked: test revocation"
+    assert x["impact_regressions"][0]["id"] == "client-curl"
+a = {f["name"]: f["sha256"] for f in e["files"]}; b = {f["name"]: f["sha256"] for f in old["files"]}
+assert a[f"crs-bundle-{ver}.tar.gz"] == b[f"crs-bundle-{ver}.tar.gz"] and e["date"] == old["date"]
+PY
+  (cd "$rel" && sha256sum -c --quiet SHA256SUMS && gpg --batch --quiet --verify SHA256SUMS.asc SHA256SUMS 2>/dev/null) && ok "checksums cover the new manifest and are re-signed" || bad "checksums/signature"
+  (cd "$idx" && python3 -I "$HERE/tools/index-upsert.py" --key crs_releases --entry "entries/$CRS_VERSION.json" >/dev/null)
+  res=$(cd "$idx" && CRS_REVOCATIONS="$rf" IMPACT_SHIELD_FLOOR=v9.0.0 bash "$HERE/tools/crs-retest.sh" "$CRS_VERSION" "$rel" "$root" "$sh" index.json entries)
+  [[ $res == *"mode=noop"* && $res != *"revoked="* && ! -s $FAKE_CALLS ]] && ok "second run: noop, the revoked shield is never retested" || bad "second run: $res"
+  rm -rf "$GNUPGHOME"; unset GNUPGHOME
+}
+
+step_regressions(){
+  echo "== regressions: requests the previous release passes and this one blocks (A-12) =="
+  local prev new res
+  prev="$WORK/rg-prev.json"; new="$WORK/rg-new.json"
+  python3 -I - "$prev" "$new" <<'PY'
+import json, sys
+def case(i, cat, a1, rules=()):
+    lv = {"action": a1, "score": 5 if a1 == "block" else 0, "threshold": 5, "rules": [{"id": r, "score": 5} for r in rules]}
+    return {"id": i, "category": cat, "title": i, "levels": {k: lv for k in ("1", "2", "3", "4")}}
+p = {"crs_version": "v4.30.0", "corpus_sha256": "a" * 64, "cases": [
+    case("client-browser-get", "client", "pass"), case("api-json-post", "api", "pass"),
+    case("client-ip-host", "client", "block", ["920350"]), case("sqli", "attack", "pass")]}
+n = {"crs_version": "v4.31.0", "corpus_sha256": "a" * 64, "cases": [
+    case("client-browser-get", "client", "block", ["911100", "949110"]), case("api-json-post", "api", "pass"),
+    case("client-ip-host", "client", "block", ["920350"]), case("sqli", "attack", "block", ["942100"]),
+    case("client-new", "client", "block", ["911100"])]}
+json.dump(p, open(sys.argv[1], "w")); json.dump(n, open(sys.argv[2], "w"))
+PY
+  res=$(builder regressions --report "$new" --previous "$prev" --level 1)
+  python3 -I - "$res" <<'PY' && ok "only client/api cases passing before and blocked now (an attack, a case blocked on both, a new case are not regressions)" || bad "regressions: $res"
+import json, sys
+r = json.loads(sys.argv[1])["impact_regressions"]
+assert [x["id"] for x in r] == ["client-browser-get"], r
+assert r[0]["rules"] == ["911100", "949110"] and r[0]["from"] == "v4.30.0" and r[0]["paranoia_level"] == 1
+PY
+  res=$(builder regressions --report "$prev" --previous "$new" --level 1)
+  [[ $(python3 -I -c 'import json,sys; print(len(json.loads(sys.argv[1])["impact_regressions"]))' "$res") == 0 ]] && ok "going back is no regression" || bad "reverse: $res"
+}
+
 case "${1:-all}" in
   equiv) step_equiv;;
   manifest) step_manifest;;
@@ -392,8 +496,10 @@ case "${1:-all}" in
   backfill) step_backfill;;
   impact) step_impact;;
   impact-retest) step_impact_retest;;
-  all) step_equiv; step_manifest; step_determinism; step_compat; step_library; step_entry; step_backfill; step_impact; step_impact_retest;;
-  *) echo "usage: $0 {all|equiv|manifest|determinism|compat|library|entry|backfill|impact|impact-retest}" >&2; exit 2;;
+  revoke) step_revoke;;
+  regressions) step_regressions;;
+  all) step_equiv; step_manifest; step_determinism; step_compat; step_library; step_entry; step_backfill; step_impact; step_impact_retest; step_revoke; step_regressions;;
+  *) echo "usage: $0 {all|equiv|manifest|determinism|compat|library|entry|backfill|impact|impact-retest|revoke|regressions}" >&2; exit 2;;
 esac
 echo "RESULT: $pass passed, $fail failed"
 [[ $fail == 0 ]]

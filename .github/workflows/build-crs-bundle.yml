@@ -167,6 +167,9 @@ jobs:
           for b in shields/*; do args+=(--shield "$(basename "$b")=$b"); done
           [[ ${#args[@]} -gt 0 ]] || { echo "::error::no shield release at or above $SHIELD_FLOOR is published; nothing can prove the bundle" >&2; exit 1; }
           python3 -I tools/build-crs-bundle.py compat --bundle-root work --crs-version "$VERSION" "${args[@]}" | tee compat.json
+          # A shield the matrix proves but that breaks traffic with this
+          # version (crs-revocations.json) leaves compatible_shield.
+          python3 -I tools/build-crs-bundle.py revoke --compat compat.json --crs-version "$VERSION" --revocations crs-revocations.json
 
       - name: Generate the backend rule library
         env:
@@ -188,6 +191,41 @@ jobs:
           bash tools/crs-impact.sh "$VERSION" "work/crs-bundle-$VERSION.tar.gz" shields "$IMPACT_SHIELD_FLOOR" "release/crs_impact_$VERSION.json" | tee impact.txt
           if grep -q '^mode=skip' impact.txt; then
             echo "::warning::no shield at or above $IMPACT_SHIELD_FLOOR is published; $VERSION ships without crs_impact_$VERSION.json (a retest adds it once one is)"
+          fi
+
+      - name: Compare with the previous release's measured impact
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          # The ordinary requests (client, api) the previous published release
+          # lets through at PL1 and this one blocks are recorded as
+          # impact_regressions in the manifest and the index entry. The control
+          # plane makes its own per-project comparison (the levels in use, the
+          # version the edges run) before an activation; this is the archive's
+          # record of the release.
+          [[ -s release/crs_impact_$VERSION.json ]] || { echo "no impact report for $VERSION: nothing to compare"; exit 0; }
+          read -r prev url sha < <(python3 -I - index.json "$VERSION" <<'PY'
+          import json, sys
+          def key(v): return tuple(int(x) for x in v.lstrip("v").split("."))
+          me = key(sys.argv[2]); best = None
+          for e in json.load(open(sys.argv[1])).get("crs_releases", []):
+              if key(e["version"]) >= me:
+                  continue
+              f = [x for x in e.get("files", []) if x.get("type") == "impact"]
+              if f and (best is None or key(e["version"]) > key(best[0])):
+                  best = (e["version"], f[0]["download_url"], f[0]["sha256"])
+          print(*(best or ("", "", "")))
+          PY
+          ) || true
+          [[ -n ${prev:-} ]] || { echo "no earlier release publishes a measured impact: nothing to compare"; exit 0; }
+          curl -fsSL -o prev-impact.json "$url"
+          echo "$sha  prev-impact.json" | sha256sum -c --quiet
+          python3 -I tools/build-crs-bundle.py regressions --report "release/crs_impact_$VERSION.json" --previous prev-impact.json --level 1 > regressions.json
+          python3 -I -c 'import json,sys; c=json.load(open("compat.json")); c.update(json.load(open("regressions.json"))); json.dump(c, open("compat.json","w"), indent=2)'
+          n=$(python3 -I -c 'import json; print(len(json.load(open("regressions.json"))["impact_regressions"]))')
+          if [[ $n -gt 0 ]]; then
+            echo "::warning::$VERSION blocks $n ordinary request(s) at PL1 that $prev lets through: $(python3 -I -c 'import json; print(", ".join(r["id"] for r in json.load(open("regressions.json"))["impact_regressions"]))')"
           fi
 
       - name: Assemble, checksum and sign the release

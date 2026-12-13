@@ -195,6 +195,45 @@ clickhouse::_password_sha256() {
   printf '%s' "$(clickhouse::_password)" | sha256sum | awk '{print $1}'
 }
 
+# The edges' least-privilege user (elchi-shield audit, elchi-ai-gateway usage
+# and request log). The controller pushes its DSN to the edges from the UI;
+# the full "elchi" user never leaves the stack. Proven grant set:
+# elchi-e2e FINDINGS F127 (Round C2) — the edge's sidecars create and migrate
+# their own tables and rollup views with it, nothing else; it cannot read
+# request content or request paths.
+readonly CLICKHOUSE_EDGE_USER=elchi_edge
+
+clickhouse::_edge_password() {
+  secrets::value ELCHI_CLICKHOUSE_EDGE_PASSWORD
+}
+
+# clickhouse::_edge_user_xml <db> <sha256> — the <elchi_edge> users.d block.
+clickhouse::_edge_user_xml() {
+  local db=$1 sha=$2 t v
+  printf '        <%s>\n' "$CLICKHOUSE_EDGE_USER"
+  printf '            <password_sha256_hex>%s</password_sha256_hex>\n' "$sha"
+  printf '            <networks><ip>::/0</ip></networks>\n'
+  printf '            <profile>default</profile>\n            <quota>default</quota>\n'
+  printf '            <access_management>0</access_management>\n            <grants>\n'
+  for t in elchi_shield_audit elchi_shield_audit_1m \
+           elchi_ai_gateway_usage elchi_ai_gateway_usage_1h \
+           elchi_ai_gateway_requests elchi_ai_gateway_requests_1h \
+           elchi_ai_gateway_mcp_calls elchi_ai_gateway_mcp_calls_1h \
+           elchi_ai_gateway_decisions elchi_ai_gateway_upstream elchi_ai_gateway_rollups; do
+    printf '                <query>GRANT INSERT, CREATE TABLE, ALTER ADD COLUMN, ALTER ADD INDEX, ALTER MODIFY TTL ON %s.%s</query>\n' "$db" "$t"
+  done
+  for v in elchi_shield_audit_1m_mv elchi_ai_gateway_usage_1h_mv elchi_ai_gateway_requests_1h_mv elchi_ai_gateway_mcp_calls_1h_mv; do
+    printf '                <query>GRANT CREATE VIEW ON %s.%s</query>\n' "$db" "$v"
+  done
+  for t in elchi_ai_gateway_usage elchi_ai_gateway_mcp_calls elchi_shield_audit_1m \
+           elchi_ai_gateway_usage_1h elchi_ai_gateway_requests_1h elchi_ai_gateway_mcp_calls_1h elchi_ai_gateway_rollups; do
+    printf '                <query>GRANT SELECT ON %s.%s</query>\n' "$db" "$t"
+  done
+  printf '                <query>GRANT SELECT(ts, project_id, node_id, engine, action, severity) ON %s.elchi_shield_audit</query>\n' "$db"
+  printf '                <query>GRANT SELECT(ts, project, gateway, provider, request_model, consumer, status, duration_ms) ON %s.elchi_ai_gateway_requests</query>\n' "$db"
+  printf '            </grants>\n        </%s>\n' "$CLICKHOUSE_EDGE_USER"
+}
+
 # ----- host-proportional resource sizing ---------------------------------
 # ClickHouse ships tuned for a DEDICATED box:
 # max_server_memory_usage_to_ram_ratio defaults to 0.9 (90% of host RAM)
@@ -338,6 +377,7 @@ clickhouse::render_users() {
             <quota>default</quota>
             <access_management>0</access_management>
         </${user}>
+$(clickhouse::_edge_user_xml "${ELCHI_CLICKHOUSE_DATABASE:-elchi}" "$(printf '%s' "$(clickhouse::_edge_password)" | sha256sum | awk '{print $1}')")
     </users>
 </clickhouse>
 EOF
