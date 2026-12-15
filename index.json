@@ -1353,7 +1353,8 @@
       "bundle_manifest_sha256": "1146ab1f54b6ed7f2d1ff4edabf668b18d1b8b3cc83c48b298a63682f45af082",
       "compatible_shield": [
         "v1.4.0",
-        "v1.5.0"
+        "v1.5.0",
+        "v1.6.0"
       ],
       "incompatible_shield": [
         {
@@ -1395,20 +1396,21 @@
         "v1.3.1": "v3.8.1",
         "v1.3.2": "v3.8.1",
         "v1.4.0": "v3.8.1",
-        "v1.5.0": "v3.8.1"
+        "v1.5.0": "v3.8.1",
+        "v1.6.0": "v3.8.1"
       },
       "files": [
         {
           "name": "SHA256SUMS",
           "type": "checksums",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.31.0/SHA256SUMS",
-          "sha256": "63d2d6ca4a9fc26b763bd52d069f939d098b9c77efb7f6009bf233fa6603124b"
+          "sha256": "204791b4ffda0507d834624042fc6eca821c0b60b003daf3b26759b352a29da0"
         },
         {
           "name": "SHA256SUMS.asc",
           "type": "signature",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.31.0/SHA256SUMS.asc",
-          "sha256": "ff52629c66f34e733d2b567d4a89a1a72f5abab89fc7af14986c7a201b315e15"
+          "sha256": "0dd4d7730458ba2a15c663ee605072df3749575c30b40ae7a26592e8c3e2b1e8"
         },
         {
           "name": "crs-bundle-v4.31.0.tar.gz",
@@ -1438,7 +1440,7 @@
           "name": "manifest.json",
           "type": "manifest",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.31.0/manifest.json",
-          "sha256": "ca4b5180c06e8103da73249177956f18da9f8173f5b5845b3b84392f21577969"
+          "sha256": "db1fce9ed9b2afc50c1f5e4c3965ce5d3a0b0bdee9e3a677266f9a821b7405c0"
         }
       ]
     },
@@ -1460,7 +1462,8 @@
         "v1.3.1",
         "v1.3.2",
         "v1.4.0",
-        "v1.5.0"
+        "v1.5.0",
+        "v1.6.0"
       ],
       "incompatible_shield": [],
       "coraza_tested": {
@@ -1473,20 +1476,21 @@
         "v1.3.1": "v3.8.1",
         "v1.3.2": "v3.8.1",
         "v1.4.0": "v3.8.1",
-        "v1.5.0": "v3.8.1"
+        "v1.5.0": "v3.8.1",
+        "v1.6.0": "v3.8.1"
       },
       "files": [
         {
           "name": "SHA256SUMS",
           "type": "checksums",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.30.0/SHA256SUMS",
-          "sha256": "804f0d9f89fe88a194d17bc73a4bb0671cfe41be2eac5df25a54391bd99e1089"
+          "sha256": "ff96ab6f3185b01a5988741b1d81936b6b90ecbd3df919969314929affc1f993"
         },
         {
           "name": "SHA256SUMS.asc",
           "type": "signature",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.30.0/SHA256SUMS.asc",
-          "sha256": "7c2fe5e302f3ae1ba93188f465f11d43389d5b507ffa82a8ded935c8a95c7c64"
+          "sha256": "803ec3ce46ad01f1aaa69493d13f4ccdd49c3e7b10d9f79b790cc91b683e4016"
         },
         {
           "name": "crs-bundle-v4.30.0.tar.gz",
@@ -1516,7 +1520,7 @@
           "name": "manifest.json",
           "type": "manifest",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.30.0/manifest.json",
-          "sha256": "68bc0030d7b7ea31b2d2e62f4ad89beeb067fba1e50b3db15aed29eb29c1eab2"
+          "sha256": "7e7998923c41aa78966c5d62213b6783235cd54b000ff4d51b946ba99083a8b1"
         }
       ]
     },
@@ -1538,7 +1542,8 @@
         "v1.3.1",
         "v1.3.2",
         "v1.4.0",
-        "v1.5.0"
+        "v1.5.0",
+        "v1.6.0"
       ],
       "incompatible_shield": [],
       "coraza_tested": {
@@ -1551,20 +1556,21 @@
         "v1.3.1": "v3.8.1",
         "v1.3.2": "v3.8.1",
         "v1.4.0": "v3.8.1",
-        "v1.5.0": "v3.8.1"
+        "v1.5.0": "v3.8.1",
+        "v1.6.0": "v3.8.1"
       },
       "files": [
         {
           "name": "SHA256SUMS",
           "type": "checksums",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.29.0/SHA256SUMS",
-          "sha256": "e6598586929bf992c4e52fe90111d7e6a509068564c8afdde88cb83dbc263dd3"
+          "sha256": "7dbc700ef1a6e3025132bf8bc024b17d7ecc39fd5ced050fae81a1eff11191bb"
         },
         {
           "name": "SHA256SUMS.asc",
           "type": "signature",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.29.0/SHA256SUMS.asc",
-          "sha256": "d7c79473c25e95ccc6add85a6be7463ae7d335d19fd92a6cae328981777a7a8f"
+          "sha256": "e7c0f3ef2eb0932425ce8fe85d2523b1339bc9ab01547ce827bfa730a897f9a2"
         },
         {
           "name": "crs-bundle-v4.29.0.tar.gz",
@@ -1594,7 +1600,7 @@
           "name": "manifest.json",
           "type": "manifest",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.29.0/manifest.json",
-          "sha256": "ac6d542bbd65dc73eac105a28eb2e45afce8bc3043360e37d61ee8fa832d5213"
+          "sha256": "6a591a9b051a34d22be211c518aa1585ddb5633c103ea6d7fb5e259cce25bac1"
         }
       ]
     },
@@ -1616,7 +1622,8 @@
         "v1.3.1",
         "v1.3.2",
         "v1.4.0",
-        "v1.5.0"
+        "v1.5.0",
+        "v1.6.0"
       ],
       "incompatible_shield": [],
       "coraza_tested": {
@@ -1629,20 +1636,21 @@
         "v1.3.1": "v3.8.1",
         "v1.3.2": "v3.8.1",
         "v1.4.0": "v3.8.1",
-        "v1.5.0": "v3.8.1"
+        "v1.5.0": "v3.8.1",
+        "v1.6.0": "v3.8.1"
       },
       "files": [
         {
           "name": "SHA256SUMS",
           "type": "checksums",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.28.0/SHA256SUMS",
-          "sha256": "2a8fbdd092455cf7d74a5ff2b8d2482cb6a2423105c79e0ca69cc91b071b7c5d"
+          "sha256": "742398e9726cb2df7ce4c1eb709f6143004b259b616d04ad6a91abb29840f8ab"
         },
         {
           "name": "SHA256SUMS.asc",
           "type": "signature",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.28.0/SHA256SUMS.asc",
-          "sha256": "d9c973ba80b2ff2a0b2afc8d32419f2a0bca5de3d9f45a644a8dee3d0e740cbe"
+          "sha256": "302c352bfeb93b1ee02221ac196bf5b059bc966362b6639824c8c82145f0c6f1"
         },
         {
           "name": "crs-bundle-v4.28.0.tar.gz",
@@ -1672,7 +1680,7 @@
           "name": "manifest.json",
           "type": "manifest",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.28.0/manifest.json",
-          "sha256": "67980ff3d4647e35d9dca85f1b05c7a9c521b6b090533f5c5ac7edf00a133ddf"
+          "sha256": "0b30abb97094af924f23bfb7fac554c770e5240cb3d964bfd83fedc8c3dca9c3"
         }
       ]
     },
@@ -1694,7 +1702,8 @@
         "v1.3.1",
         "v1.3.2",
         "v1.4.0",
-        "v1.5.0"
+        "v1.5.0",
+        "v1.6.0"
       ],
       "incompatible_shield": [],
       "coraza_tested": {
@@ -1707,20 +1716,21 @@
         "v1.3.1": "v3.8.1",
         "v1.3.2": "v3.8.1",
         "v1.4.0": "v3.8.1",
-        "v1.5.0": "v3.8.1"
+        "v1.5.0": "v3.8.1",
+        "v1.6.0": "v3.8.1"
       },
       "files": [
         {
           "name": "SHA256SUMS",
           "type": "checksums",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.27.0/SHA256SUMS",
-          "sha256": "5068e0104f19dc00a9cc3d4378f123e64c952d48f48d47e484b14ebb2e12fc9a"
+          "sha256": "11cd030c2c2f426f270c74ec33a348e96994982b5b3874e6ec7bd01454066acc"
         },
         {
           "name": "SHA256SUMS.asc",
           "type": "signature",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.27.0/SHA256SUMS.asc",
-          "sha256": "5ae985b58c9ed8a1608c65a21301ad135a7aadc72cfb9e64016f7b16d32ea4da"
+          "sha256": "b49fa79fe1781d06268a1e2db421824c22fc735ee83826124ca91e5cf59996f0"
         },
         {
           "name": "crs-bundle-v4.27.0.tar.gz",
@@ -1750,7 +1760,7 @@
           "name": "manifest.json",
           "type": "manifest",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.27.0/manifest.json",
-          "sha256": "d97f32d13c4431f38f2fe35d8b4fcff0dd1a624f647897d0196f7413be4b7cba"
+          "sha256": "c0dc2ecf766c7ad1e51276b38e2e12c00efe6bd1a5beddc9e069540c3f5e6469"
         }
       ]
     },
@@ -1772,7 +1782,8 @@
         "v1.3.1",
         "v1.3.2",
         "v1.4.0",
-        "v1.5.0"
+        "v1.5.0",
+        "v1.6.0"
       ],
       "incompatible_shield": [],
       "coraza_tested": {
@@ -1785,20 +1796,21 @@
         "v1.3.1": "v3.8.1",
         "v1.3.2": "v3.8.1",
         "v1.4.0": "v3.8.1",
-        "v1.5.0": "v3.8.1"
+        "v1.5.0": "v3.8.1",
+        "v1.6.0": "v3.8.1"
       },
       "files": [
         {
           "name": "SHA256SUMS",
           "type": "checksums",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.26.0/SHA256SUMS",
-          "sha256": "49adb94876bf841967f22059bb1d500e875ee71d4d9fa61b5b640bb50dc0cd56"
+          "sha256": "cd7991cd057c6497bce2aef62ca396147c7c33add0d40968c9332a0133c48d51"
         },
         {
           "name": "SHA256SUMS.asc",
           "type": "signature",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.26.0/SHA256SUMS.asc",
-          "sha256": "78af43c36f71cf83609c6b3fd7f3ea36ee610e2eedd6972e36560043d73d2083"
+          "sha256": "c51aec2ec1128176dadc397846d276c40654c6363ebb70968f8e26c48fb4c290"
         },
         {
           "name": "crs-bundle-v4.26.0.tar.gz",
@@ -1828,7 +1840,7 @@
           "name": "manifest.json",
           "type": "manifest",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.26.0/manifest.json",
-          "sha256": "f920ca65eeec996d4a328cd46e9b57ade3f97d1f0fb4d2201d39e3f0b498df52"
+          "sha256": "a7613c59780586591235c4411e31c2c9445e300618964ea84ad2586ffef0351e"
         }
       ]
     },
@@ -1850,7 +1862,8 @@
         "v1.3.1",
         "v1.3.2",
         "v1.4.0",
-        "v1.5.0"
+        "v1.5.0",
+        "v1.6.0"
       ],
       "incompatible_shield": [],
       "coraza_tested": {
@@ -1863,20 +1876,21 @@
         "v1.3.1": "v3.8.1",
         "v1.3.2": "v3.8.1",
         "v1.4.0": "v3.8.1",
-        "v1.5.0": "v3.8.1"
+        "v1.5.0": "v3.8.1",
+        "v1.6.0": "v3.8.1"
       },
       "files": [
         {
           "name": "SHA256SUMS",
           "type": "checksums",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.25.2/SHA256SUMS",
-          "sha256": "b094975e550c9c948efb9f203c66d7812ca49c230f0d6cd4e79fb381a0a4d7db"
+          "sha256": "c2f228a0911e644f793155f51accc447737d9e6ae4a8ef69b3b6b315a5ea26e5"
         },
         {
           "name": "SHA256SUMS.asc",
           "type": "signature",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.25.2/SHA256SUMS.asc",
-          "sha256": "ddc4a3b21ddcf8fd0cdc112c72723b0c2186375b9938e0c768c7a06243b0b4a1"
+          "sha256": "aacf72feaf7c40ef35ca445e869f68ad53da2152ac0258319d60f8fa38341321"
         },
         {
           "name": "crs-bundle-v4.25.2.tar.gz",
@@ -1906,7 +1920,7 @@
           "name": "manifest.json",
           "type": "manifest",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.25.2/manifest.json",
-          "sha256": "41fae0429d40d59e77aee595a77a9b2ff86e6108d952a8cf08f532069482be33"
+          "sha256": "dc079824d11c2b7fe5750f407b6b82d70b46b632c31def91411665f6b5818c7c"
         }
       ]
     },
@@ -1928,7 +1942,8 @@
         "v1.3.1",
         "v1.3.2",
         "v1.4.0",
-        "v1.5.0"
+        "v1.5.0",
+        "v1.6.0"
       ],
       "incompatible_shield": [],
       "coraza_tested": {
@@ -1941,20 +1956,21 @@
         "v1.3.1": "v3.8.1",
         "v1.3.2": "v3.8.1",
         "v1.4.0": "v3.8.1",
-        "v1.5.0": "v3.8.1"
+        "v1.5.0": "v3.8.1",
+        "v1.6.0": "v3.8.1"
       },
       "files": [
         {
           "name": "SHA256SUMS",
           "type": "checksums",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.25.1/SHA256SUMS",
-          "sha256": "29afe323e9e23cf7ddf333ae69c036bb58b2f990898386eb4480358b3aa9fdd2"
+          "sha256": "2ad332328eb3386572dac8854e7a71438af5c4f1331f6de92b0f5caeeb0a32c6"
         },
         {
           "name": "SHA256SUMS.asc",
           "type": "signature",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.25.1/SHA256SUMS.asc",
-          "sha256": "6a953c4444bf9ba962bc46963bb4a43eca40d45a4cc6d65c69f71a094835b294"
+          "sha256": "563a8e8ab827ce0b11b9bd22d532db6582f7de55897d1099775dc402bbe4240d"
         },
         {
           "name": "crs-bundle-v4.25.1.tar.gz",
@@ -1984,7 +2000,7 @@
           "name": "manifest.json",
           "type": "manifest",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.25.1/manifest.json",
-          "sha256": "e272e90aaa1ddad1b4d9deba5398c87031a624210229acccbaeabfe16fe2e371"
+          "sha256": "5849452227bcf357de0c12ed1ff632d84375494e23aaca273c8127e666eb5e5c"
         }
       ]
     },
@@ -2006,7 +2022,8 @@
         "v1.3.1",
         "v1.3.2",
         "v1.4.0",
-        "v1.5.0"
+        "v1.5.0",
+        "v1.6.0"
       ],
       "incompatible_shield": [],
       "coraza_tested": {
@@ -2019,20 +2036,21 @@
         "v1.3.1": "v3.8.1",
         "v1.3.2": "v3.8.1",
         "v1.4.0": "v3.8.1",
-        "v1.5.0": "v3.8.1"
+        "v1.5.0": "v3.8.1",
+        "v1.6.0": "v3.8.1"
       },
       "files": [
         {
           "name": "SHA256SUMS",
           "type": "checksums",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.25.0/SHA256SUMS",
-          "sha256": "421b895daf3ae5935904fdb5919407a6e34d64230cf9f9987fdc3dc8eced6698"
+          "sha256": "d4237b1e6f3d7855c3220cd45300b937936d623ec4511e7813009360a65bd381"
         },
         {
           "name": "SHA256SUMS.asc",
           "type": "signature",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.25.0/SHA256SUMS.asc",
-          "sha256": "69f592a181f0dd9e9d8e229eece9b5a650604571a21c0d488db23aa200873051"
+          "sha256": "47533e2c0dd2bea7b38f6c7c1c7fb76565ece2c0427a6c93ae970db69f24e482"
         },
         {
           "name": "crs-bundle-v4.25.0.tar.gz",
@@ -2062,7 +2080,7 @@
           "name": "manifest.json",
           "type": "manifest",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.25.0/manifest.json",
-          "sha256": "9601c7b9aec49d5f0465994657cd74ade709b141c1af4134c652eabeb7a8800a"
+          "sha256": "5bbcff7943b052045f547f5714845a8c8963d3caf8f20edfef10e40499bc01f6"
         }
       ]
     }
