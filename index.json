@@ -841,6 +841,34 @@
   ],
   "elchi_ai_gateway_releases": [
     {
+      "version": "v0.4.6",
+      "date": "2026-12-15T13:18:52Z",
+      "extproc_version": "v1.3.0",
+      "files": [
+        {
+          "name": "elchi-ai-gateway-linux-amd64",
+          "type": "binary",
+          "description": "elchi-ai-gateway supervisor (manages the Agent Router ext_proc) with extproc v1.3.0",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.4.6/elchi-ai-gateway-linux-amd64",
+          "sha256": "70267421385f0ce1a8f88a4aeb18aedd8b960e7dd983b1e8eb216da5f39b8e77"
+        },
+        {
+          "name": "elchi-ai-gateway-install.sh",
+          "type": "script",
+          "description": "elchi-ai-gateway installer (elchi-client's installer runs it)",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.4.6/elchi-ai-gateway-install.sh",
+          "sha256": "6de09bf104afec2ed3ea4f14c862504ed5d61097198802e66f26cd4f16f5d1a8"
+        },
+        {
+          "name": "elchi-ai-gateway-uninstall.sh",
+          "type": "script",
+          "description": "elchi-ai-gateway uninstaller",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.4.6/elchi-ai-gateway-uninstall.sh",
+          "sha256": "f12bceb4e3d58b1b6fdb69c72aed68b02d6307598920b1bc30e638058f6ae1d1"
+        }
+      ]
+    },
+    {
       "version": "v0.4.5",
       "date": "2026-12-13T17:18:24Z",
       "extproc_version": "v1.3.0",
@@ -971,11 +999,11 @@
     {
       "version": "v1.3.0",
       "version_string": "v1.3.0",
-      "date": "2026-12-13T17:18:24Z",
+      "date": "2026-12-15T13:18:52Z",
       "binaries": [
         {
           "arch": "linux-amd64",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.4.5/extproc-linux-amd64",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.4.6/extproc-linux-amd64",
           "sha256": "50003c5d637ec192b8972e5b239b2752e812c6d34b98aefd3024b92364684c13"
         }
       ]
