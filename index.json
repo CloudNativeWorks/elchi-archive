@@ -533,6 +533,19 @@
   ],
   "ui_releases": [
     {
+      "version": "v1.9.3",
+      "date": "2026-12-15T13:20:19Z",
+      "files": [
+        {
+          "name": "elchi-dist-v1.9.3.tar.gz",
+          "type": "bundle",
+          "description": "elchi UI static distribution bundle (index.html + assets)",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ui-v1.9.3/elchi-dist-v1.9.3.tar.gz",
+          "sha256": "ef76a8bb07eb238bfc644ec05f1e4fd00297094278eb3f801492bc854e04ae6d"
+        }
+      ]
+    },
+    {
       "version": "v1.9.0",
       "date": "2026-12-13T16:32:13Z",
       "files": [
