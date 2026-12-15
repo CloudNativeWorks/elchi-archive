@@ -51,6 +51,32 @@
   ],
   "elchi_client_releases": [
     {
+      "version": "v2.3.1",
+      "date": "2026-12-15T13:12:31Z",
+      "shield_version": "v1.5.0",
+      "files": [
+        {
+          "name": "elchi-client-linux-amd64",
+          "type": "binary",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.3.1/elchi-client-linux-amd64",
+          "sha256": "f379d775e4c7b3bc1161634a420660c47f0b4de50e6bc68220d5973e5f0610da"
+        },
+        {
+          "name": "elchi-install.sh",
+          "type": "script",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.3.1/elchi-install.sh",
+          "sha256": "b70d596db49037f5446235a0fcaa2f540e1f0a235cff708e4a38cafa7a6b1be3"
+        },
+        {
+          "name": "elchi-shield-linux-amd64",
+          "type": "binary",
+          "description": "elchi-shield v1.5.0 (Envoy ext_proc WAF sidecar) bundled with this client release",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.3.1/elchi-shield-linux-amd64",
+          "sha256": "3dd9695e285de53fb895984003e4634b7eb6e9ad134b60c30d386225ff970acb"
+        }
+      ]
+    },
+    {
       "version": "v2.3.0",
       "date": "2026-12-13T17:10:48Z",
       "shield_version": "v1.4.0",
@@ -413,6 +439,19 @@
     }
   ],
   "elchi_shield_releases": [
+    {
+      "version": "v1.5.0",
+      "date": "2026-12-15T13:12:31Z",
+      "files": [
+        {
+          "name": "elchi-shield-linux-amd64",
+          "type": "binary",
+          "description": "elchi-shield (Envoy ext_proc API-security / WAF sidecar) bundled with Elchi Client v2.3.1",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.3.1/elchi-shield-linux-amd64",
+          "sha256": "3dd9695e285de53fb895984003e4634b7eb6e9ad134b60c30d386225ff970acb"
+        }
+      ]
+    },
     {
       "version": "v1.4.0",
       "date": "2026-12-13T17:10:48Z",
