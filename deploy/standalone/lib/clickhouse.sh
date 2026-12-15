@@ -219,7 +219,8 @@ clickhouse::_edge_user_xml() {
            elchi_ai_gateway_usage elchi_ai_gateway_usage_1h \
            elchi_ai_gateway_requests elchi_ai_gateway_requests_1h \
            elchi_ai_gateway_mcp_calls elchi_ai_gateway_mcp_calls_1h \
-           elchi_ai_gateway_decisions elchi_ai_gateway_upstream elchi_ai_gateway_rollups; do
+           elchi_ai_gateway_decisions elchi_ai_gateway_upstream elchi_ai_gateway_rollups \
+           elchi_shield_stage elchi_shield_stage_diff elchi_shield_activation elchi_shield_guard; do
     printf '                <query>GRANT INSERT, CREATE TABLE, ALTER ADD COLUMN, ALTER ADD INDEX, ALTER MODIFY TTL ON %s.%s</query>\n' "$db" "$t"
   done
   for v in elchi_shield_audit_1m_mv elchi_ai_gateway_usage_1h_mv elchi_ai_gateway_requests_1h_mv elchi_ai_gateway_mcp_calls_1h_mv; do
