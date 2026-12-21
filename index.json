@@ -52,8 +52,8 @@
   "elchi_client_releases": [
     {
       "version": "v2.3.3",
-      "date": "2026-12-17T14:09:17Z",
-      "shield_version": "v1.6.2",
+      "date": "2026-12-21T21:46:53Z",
+      "shield_version": "v1.6.3",
       "files": [
         {
           "name": "elchi-client-linux-amd64",
@@ -65,14 +65,14 @@
           "name": "elchi-install.sh",
           "type": "script",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.3.3/elchi-install.sh",
-          "sha256": "c7e0eeba13de4a2e64dd68da1db35ef1b96f723cca410be2ad95302203bfa627"
+          "sha256": "06a775264b7f0738e264d9c5d729787cc46e35d35863bd6b4c812719b03083bd"
         },
         {
           "name": "elchi-shield-linux-amd64",
           "type": "binary",
-          "description": "elchi-shield v1.6.2 (Envoy ext_proc WAF sidecar) bundled with this client release",
+          "description": "elchi-shield v1.6.3 (Envoy ext_proc WAF sidecar) bundled with this client release",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.3.3/elchi-shield-linux-amd64",
-          "sha256": "ef04c17e7f9f1f735f2017da2213aaa0d266c7a7e6b56fe219dbe1a5f3e95cfc"
+          "sha256": "53236a4618d7bb359776e79b57ed5a4d581ded10293ca05049d65007ddeeb9cf"
         }
       ]
     },
@@ -492,15 +492,15 @@
   ],
   "elchi_shield_releases": [
     {
-      "version": "v1.6.2",
-      "date": "2026-12-17T14:09:17Z",
+      "version": "v1.6.3",
+      "date": "2026-12-21T21:46:53Z",
       "files": [
         {
           "name": "elchi-shield-linux-amd64",
           "type": "binary",
           "description": "elchi-shield (Envoy ext_proc API-security / WAF sidecar) bundled with Elchi Client v2.3.3",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.3.3/elchi-shield-linux-amd64",
-          "sha256": "ef04c17e7f9f1f735f2017da2213aaa0d266c7a7e6b56fe219dbe1a5f3e95cfc"
+          "sha256": "53236a4618d7bb359776e79b57ed5a4d581ded10293ca05049d65007ddeeb9cf"
         }
       ]
     },
