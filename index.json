@@ -1448,6 +1448,112 @@
   ],
   "crs_releases": [
     {
+      "version": "v4.32.0",
+      "date": "2026-12-22T17:15:08Z",
+      "built_from": {
+        "tag": "v4.32.0",
+        "commit": "4d4b4a7a2d28c0157c3d4bd23d050d4d7440e95c"
+      },
+      "bundle_manifest_sha256": "ec8f3f1a6c941cf539556ce82ac247e68af55fc6dd6377ae04573187299560c2",
+      "compatible_shield": [
+        "v1.6.6",
+        "v1.6.5",
+        "v1.6.1",
+        "v1.6.0",
+        "v1.4.0"
+      ],
+      "incompatible_shield": [
+        {
+          "shield": "v1.3.2",
+          "coraza": "v3.8.1",
+          "error": "revoked: blocks every request: CRS 4.31 rule 911100 looks the method up as |GET| and shield builds before v1.4.0 write tx.allowed_methods bare (crs_impact_v4.31.0.json measured by v1.3.2: 124 of 149 cases blocked by 911100 at PL1; update elchi-shield to v1.4.0)"
+        },
+        {
+          "shield": "v1.3.1",
+          "coraza": "v3.8.1",
+          "error": "revoked: blocks every request: CRS 4.31 rule 911100 looks the method up as |GET| and shield builds before v1.4.0 write tx.allowed_methods bare (crs_impact_v4.31.0.json measured by v1.3.2: 124 of 149 cases blocked by 911100 at PL1; update elchi-shield to v1.4.0)"
+        },
+        {
+          "shield": "v1.3.0",
+          "coraza": "v3.8.1",
+          "error": "revoked: blocks every request: CRS 4.31 rule 911100 looks the method up as |GET| and shield builds before v1.4.0 write tx.allowed_methods bare (crs_impact_v4.31.0.json measured by v1.3.2: 124 of 149 cases blocked by 911100 at PL1; update elchi-shield to v1.4.0)"
+        },
+        {
+          "shield": "v1.2.2",
+          "coraza": "v3.8.1",
+          "error": "revoked: blocks every request: CRS 4.31 rule 911100 looks the method up as |GET| and shield builds before v1.4.0 write tx.allowed_methods bare (crs_impact_v4.31.0.json measured by v1.3.2: 124 of 149 cases blocked by 911100 at PL1; update elchi-shield to v1.4.0)"
+        },
+        {
+          "shield": "v1.2.1",
+          "coraza": "v3.8.1",
+          "error": "revoked: blocks every request: CRS 4.31 rule 911100 looks the method up as |GET| and shield builds before v1.4.0 write tx.allowed_methods bare (crs_impact_v4.31.0.json measured by v1.3.2: 124 of 149 cases blocked by 911100 at PL1; update elchi-shield to v1.4.0)"
+        },
+        {
+          "shield": "v1.0.0",
+          "coraza": "v3.8.1",
+          "error": "revoked: blocks every request: CRS 4.31 rule 911100 looks the method up as |GET| and shield builds before v1.4.0 write tx.allowed_methods bare (crs_impact_v4.31.0.json measured by v1.3.2: 124 of 149 cases blocked by 911100 at PL1; update elchi-shield to v1.4.0)"
+        }
+      ],
+      "coraza_tested": {
+        "v1.0.0": "v3.8.1",
+        "v1.2.1": "v3.8.1",
+        "v1.2.2": "v3.8.1",
+        "v1.3.0": "v3.8.1",
+        "v1.3.1": "v3.8.1",
+        "v1.3.2": "v3.8.1",
+        "v1.4.0": "v3.8.1",
+        "v1.6.0": "v3.8.1",
+        "v1.6.1": "v3.8.1",
+        "v1.6.5": "v3.8.1",
+        "v1.6.6": "v3.8.1"
+      },
+      "files": [
+        {
+          "name": "SHA256SUMS",
+          "type": "checksums",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/SHA256SUMS",
+          "sha256": "3e61581587d5b4d75f08d1f4e46de35c9aa2c8790f79045a016ac0b86f37262f"
+        },
+        {
+          "name": "SHA256SUMS.asc",
+          "type": "signature",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/SHA256SUMS.asc",
+          "sha256": "970c1017d3678e63ac4852fe3be5713fc653cf412c45e41bee16ab678bd441ce"
+        },
+        {
+          "name": "crs-bundle-v4.32.0.tar.gz",
+          "type": "bundle",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/crs-bundle-v4.32.0.tar.gz",
+          "sha256": "9bc0b1ea34971b6f73e1954d0b6e7f9f14426d4bfe26e3a3ef3f8b7859b3101f"
+        },
+        {
+          "name": "crs_impact_v4.32.0.json",
+          "type": "impact",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/crs_impact_v4.32.0.json",
+          "sha256": "85ce06c9115f301c20b3955bc030d8141e14b33edf50f1455ed5c82ca6b0df2a"
+        },
+        {
+          "name": "crs_rules_coreruleset_v4.32.0.json",
+          "type": "library",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/crs_rules_coreruleset_v4.32.0.json",
+          "sha256": "5ef7cc198d74d41cdd8315d342cb2925a0467add98174c47a9ac327fd4c275ab"
+        },
+        {
+          "name": "crs_rules_coreruleset_v4.32.0_metadata.json",
+          "type": "library_metadata",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/crs_rules_coreruleset_v4.32.0_metadata.json",
+          "sha256": "d79a3f0d498f28d3ce07719292ff45536b1ad0b571bafe51c6facc657812a1b3"
+        },
+        {
+          "name": "manifest.json",
+          "type": "manifest",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/manifest.json",
+          "sha256": "81ff5946aa89d2eec6eb88f09d4ff13253867006198befd783c2ca4f8ce7369f"
+        }
+      ],
+      "impact_regressions": []
+    },
+    {
       "version": "v4.31.0",
       "date": "2026-11-24T05:27:30Z",
       "built_from": {
