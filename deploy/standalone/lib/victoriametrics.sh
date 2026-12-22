@@ -12,6 +12,27 @@ readonly VM_UNIT=/etc/systemd/system/elchi-victoriametrics.service
 # preserves the path our older installs used.
 VM_DATA=${ELCHI_VM_DATA_DIR:-/var/lib/elchi/victoriametrics}
 
+# victoriametrics::url — VictoriaMetrics' base URL as THIS node reaches it:
+# --vm=external → the operator's endpoint; --vm=local → it lives on M1: M1
+# uses loopback, M2/M3 M1's hostname (lib/hosts.sh's managed block). The
+# OTel exporter, Grafana's datasource and the backend's VICTORIAMETRICS_URL
+# (the AI assistant's fault triage reads the proxies' stats there) use it.
+victoriametrics::url() {
+  if [ "${ELCHI_VM_MODE:-local}" = "external" ]; then
+    [ -n "${ELCHI_VM_ENDPOINT:-}" ] || die "--vm=external requires --vm-endpoint=..."
+    if [[ "$ELCHI_VM_ENDPOINT" == *://* ]]; then printf '%s' "${ELCHI_VM_ENDPOINT%/}"
+    else printf 'http://%s' "${ELCHI_VM_ENDPOINT%/}"; fi
+    return
+  fi
+  local vm_host=127.0.0.1
+  if [ "${ELCHI_NODE_INDEX:-1}" != "1" ]; then
+    vm_host=$(awk '/^  - index: 1$/{f=1; next} f && /^    host:/{print $2; exit}' \
+      "${ELCHI_ETC}/topology.full.yaml" 2>/dev/null)
+    [ -n "$vm_host" ] || die "could not resolve M1 host from topology.full.yaml for VictoriaMetrics"
+  fi
+  printf 'http://%s:%s' "$vm_host" "$ELCHI_PORT_VICTORIAMETRICS"
+}
+
 victoriametrics::setup() {
   if [ "${ELCHI_VM_MODE:-local}" = "external" ]; then
     log::info "VictoriaMetrics: external endpoint configured (${ELCHI_VM_ENDPOINT}); skipping local install"

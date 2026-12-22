@@ -141,6 +141,20 @@ render::_mongo_uri() {
   printf 'mongodb://%s:%s@%s:%s/?authSource=%s' "$user" "$pwd" "$SVC_MONGO" "$PORT_MONGO" "$auth"
 }
 
+# render::_vm_url — VictoriaMetrics' base URL: the stack's own service, or
+# --vm-endpoint with --vm=external. Grafana's datasource, the OTel
+# collector's remote write and the backend's VICTORIAMETRICS_URL (the AI
+# assistant's fault triage reads the proxies' stats there) all use it.
+render::_vm_url() {
+  if [ "${ELCHI_VM_MODE:-local}" = "external" ]; then
+    [ -n "${ELCHI_VM_ENDPOINT:-}" ] || die "--vm=external requires --vm-endpoint=..."
+    if [[ "$ELCHI_VM_ENDPOINT" == *://* ]]; then printf '%s' "${ELCHI_VM_ENDPOINT%/}"
+    else printf 'http://%s' "${ELCHI_VM_ENDPOINT%/}"; fi
+    return
+  fi
+  printf 'http://%s:%s' "$SVC_VM" "$PORT_VICTORIAMETRICS"
+}
+
 # render::_clickhouse_uri — backend/collector ClickHouse URI.
 render::_clickhouse_uri() {
   if [ "${ELCHI_CLICKHOUSE_MODE:-local}" = "external" ]; then
@@ -189,6 +203,8 @@ render::config_prod() {
     mongo_replset=${ELCHI_MONGO_REPLICASET:-elchi-rs}
   fi
 
+  local vm_url
+  vm_url=$(render::_vm_url)
   local clickhouse_uri=""
   [ "${ELCHI_INSTALL_COLLECTOR:-1}" = "1" ] && clickhouse_uri=$(render::_clickhouse_uri)
   local ch_edge_host="" ch_edge_pwd=""
@@ -241,6 +257,10 @@ MONGODB_TIMEOUTMS: "${ELCHI_MONGO_TIMEOUT_MS:-9000}"
 MONGODB_TLS_ENABLED: "${ELCHI_MONGO_TLS_ENABLED:-false}"
 MONGODB_AUTH_SOURCE: "${ELCHI_MONGO_AUTH_SOURCE:-admin}"
 MONGODB_AUTH_MECHANISM: "${auth_mech}"
+
+# The proxies' stats (VictoriaMetrics): the AI assistant's fault triage
+# reads a service's error rate per minute there.
+VICTORIAMETRICS_URL: "${vm_url}"
 
 CLICKHOUSE_URI: "${clickhouse_uri}"
 CLICKHOUSE_DATABASE: "${ELCHI_CLICKHOUSE_DATABASE:-elchi}"
@@ -848,13 +868,7 @@ EOF
 # ----- OpenTelemetry Collector config -------------------------------------
 render::otel() {
   local vm_endpoint
-  if [ "${ELCHI_VM_MODE:-local}" = "external" ]; then
-    [ -n "${ELCHI_VM_ENDPOINT:-}" ] || die "--vm=external requires --vm-endpoint=..."
-    if [[ "$ELCHI_VM_ENDPOINT" == *://* ]]; then vm_endpoint="${ELCHI_VM_ENDPOINT}/api/v1/write"
-    else vm_endpoint="http://${ELCHI_VM_ENDPOINT}/api/v1/write"; fi
-  else
-    vm_endpoint="http://${SVC_VM}:${PORT_VICTORIAMETRICS}/api/v1/write"
-  fi
+  vm_endpoint="$(render::_vm_url)/api/v1/write"
   cat > "${CONFIG_DIR}/otel-config.yaml" <<EOF
 # Managed by the elchi Docker Swarm installer.
 receivers:
@@ -1197,12 +1211,7 @@ EOF
 # ----- Grafana provisioning ------------------------------------------------
 render::grafana() {
   local vm_url
-  if [ "${ELCHI_VM_MODE:-local}" = "external" ]; then
-    if [[ "${ELCHI_VM_ENDPOINT:-}" == *://* ]]; then vm_url="$ELCHI_VM_ENDPOINT"
-    else vm_url="http://${ELCHI_VM_ENDPOINT}"; fi
-  else
-    vm_url="http://${SVC_VM}:${PORT_VICTORIAMETRICS}"
-  fi
+  vm_url=$(render::_vm_url)
   install -d "${CONFIG_DIR}/grafana/datasources" "${CONFIG_DIR}/grafana/dashboards" 2>/dev/null \
     || mkdir -p "${CONFIG_DIR}/grafana/datasources" "${CONFIG_DIR}/grafana/dashboards"
 

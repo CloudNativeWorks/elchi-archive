@@ -292,6 +292,8 @@ backend::_render_config_prod_yaml() {
   # CLICKHOUSE_URI disables those endpoints (returns 503) — exactly the
   # Helm behaviour when installClickhouse + an external endpoint are both
   # off. Only resolve a URI when the collector feature is enabled.
+  local vm_url
+  vm_url=$(victoriametrics::url)
   local clickhouse_uri=""
   if [ "${ELCHI_INSTALL_COLLECTOR:-1}" = "1" ]; then
     clickhouse_uri=$(clickhouse::resolve_uri)
@@ -375,6 +377,10 @@ MONGODB_TIMEOUTMS: "${ELCHI_MONGO_TIMEOUT_MS:-9000}"
 MONGODB_TLS_ENABLED: "${ELCHI_MONGO_TLS_ENABLED:-false}"
 MONGODB_AUTH_SOURCE: "${ELCHI_MONGO_AUTH_SOURCE:-admin}"
 MONGODB_AUTH_MECHANISM: "${mongo_auth_mech}"
+
+# The proxies' stats (VictoriaMetrics): the AI assistant's fault triage
+# reads a service's error rate per minute there.
+VICTORIAMETRICS_URL: "${vm_url}"
 
 # ClickHouse — read-only access to the elchi-collector event tables.
 # An empty CLICKHOUSE_URI disables the inventory_detail endpoints (503).

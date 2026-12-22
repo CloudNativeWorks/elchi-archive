@@ -111,24 +111,7 @@ EOF
 #   --vm=external → operator-supplied endpoint
 otel::render_config() {
   local vm_endpoint
-  if [ "${ELCHI_VM_MODE:-local}" = "external" ]; then
-    [ -n "${ELCHI_VM_ENDPOINT:-}" ] || die "--vm=external requires --vm-endpoint=..."
-    if [[ "$ELCHI_VM_ENDPOINT" == *://* ]]; then
-      vm_endpoint="${ELCHI_VM_ENDPOINT}/api/v1/write"
-    else
-      vm_endpoint="http://${ELCHI_VM_ENDPOINT}/api/v1/write"
-    fi
-  else
-    # --vm=local: VM lives on M1. M1 itself uses loopback; M2/M3 reach
-    # M1 over its hostname (resolved via lib/hosts.sh's managed block).
-    local vm_host=127.0.0.1
-    if [ "${ELCHI_NODE_INDEX:-1}" != "1" ]; then
-      vm_host=$(awk '/^  - index: 1$/{f=1; next} f && /^    host:/{print $2; exit}' \
-        "${ELCHI_ETC}/topology.full.yaml" 2>/dev/null)
-      [ -n "$vm_host" ] || die "could not resolve M1 host from topology.full.yaml for OTEL exporter"
-    fi
-    vm_endpoint="http://${vm_host}:${ELCHI_PORT_VICTORIAMETRICS}/api/v1/write"
-  fi
+  vm_endpoint="$(victoriametrics::url)/api/v1/write"
 
   local registry_target="127.0.0.1:${ELCHI_PORT_REGISTRY_METRICS}"
 

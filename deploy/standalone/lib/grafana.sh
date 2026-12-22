@@ -296,16 +296,7 @@ EOF
 
 grafana::render_datasources() {
   local vm_url
-  if [ "${ELCHI_VM_MODE:-local}" = "external" ]; then
-    [ -n "${ELCHI_VM_ENDPOINT:-}" ] || die "--vm=external requires --vm-endpoint=..."
-    if [[ "$ELCHI_VM_ENDPOINT" == *://* ]]; then
-      vm_url="$ELCHI_VM_ENDPOINT"
-    else
-      vm_url="http://${ELCHI_VM_ENDPOINT}"
-    fi
-  else
-    vm_url="http://127.0.0.1:${ELCHI_PORT_VICTORIAMETRICS}"
-  fi
+  vm_url=$(victoriametrics::url)
 
   cat > "${GRAFANA_DS}.tmp" <<EOF
 # Managed by elchi-stack installer.
