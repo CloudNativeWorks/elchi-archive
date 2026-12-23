@@ -943,7 +943,7 @@ keep_helm(){
   full='global.auth.services=enforce,global.auth.agents=warn,global.auth.proxies=enforce,global.jwt.previousSecret=the-one-before'
   is "keep, helm: every value reaches the backend" 'JWT_SECRET_PREVIOUS: "the-one-before",SERVICE_AUTH: "enforce",AGENT_AUTH: "warn",XDS_AUTH: "enforce"' "$(chart --set "$full" | conf)"
   local st
-  enforce(){ if on_cluster "$@" 2>"$WORK/err" | grep -q RENDER_FAILED; then grep -oE 'enforce would refuse backends[^:]*: [a-z0-9, -]* are' "$WORK/err" || echo "failed: $(grep -i error "$WORK/err" | tail -1)"; else echo taken; fi; }
+  enforce(){ if on_cluster "$@" 2>"$WORK/err" | grep RENDER_FAILED >/dev/null; then grep -oE 'enforce would refuse backends[^:]*: [a-z0-9, -]* are' "$WORK/err" || echo "failed: $(grep -i error "$WORK/err" | tail -1)"; else echo taken; fi; }
   local on='--set global.auth.agents=enforce' tag='global.versions[0].tag=v1.0.0-v0.15.0-envoy1.40.2'
   is "keep, helm: a new installation may enforce at once" taken "$(enforce "" false $on)"
   is "keep, helm: enforce once every backend is on this release's version" taken "$(enforce envoy-service,envoy-internal,backends=new false $on --set "$tag")"
