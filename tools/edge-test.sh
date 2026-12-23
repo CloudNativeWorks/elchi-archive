@@ -693,7 +693,7 @@ BODY
 )
 IN
 ) || out+=$'\n'"stopped"
-  same "keep, standalone" "$out" 40
+  same "keep, standalone" "$out" 39
 }
 keep_swarm(){
   local out
@@ -774,6 +774,8 @@ mongo(){ grep -hE '^MONGODB_(HOSTS|USERNAME|PASSWORD|DATABASE|REPLICASET|TLS_ENA
 N=6; run --backend-version="$1" '--mongo-uri=mongodb://us%40er:p%25w%3A1@a:27018,b/thedb?tls=true&authSource=log&readPreference=nearest'
 yes "a new address of the database replaces the one before, with everything it names" [ "$(mongo)" = 'HOSTS=a:27018,b USERNAME=us@er PASSWORD=p%w:1 DATABASE=thedb REPLICASET= TLS_ENABLED=true AUTH_SOURCE=log' ]
 yes "for the collector, too" [ "$(cat /t/collector-uri)" = 'mongodb://us%40er:p%25w%3A1@a:27018,b:27017/?authSource=log&tls=true&readPreference=nearest' ]
+N=6n; run --backend-version="$1" --mongo-uri=mongodb://other:27017
+yes "a database without a login is given none, not the own one's" [ "$(mongo) $(cat /t/collector-uri)" = 'HOSTS=other:27017 USERNAME= PASSWORD= DATABASE=elchi REPLICASET= TLS_ENABLED=false AUTH_SOURCE=admin mongodb://other:27017/?authSource=admin' ]
 N=7; run --backend-version="$1" --mongo=local
 yes "back to the own database: nothing is left of the other" [ "$(mongo | grep -cE 'thedb|us@er|a:27018') $(cat /t/collector-uri | grep -cE 'us%40er|a:27018') $(grep -cE '^ELCHI_MONGO_(URI|HOSTS|USERNAME|PASSWORD)=' /etc/elchi/secrets/settings.env)" = "0 0 0" ]
 cp /t/home/.elchi-docker/gen/stack.yml /t/before; bash try.sh.real --backend-version="$1" --dry-run --port=9443 >/t/log 2>&1 || echo "dry-run: $(tail -2 /t/log)"
@@ -783,7 +785,7 @@ BODY
 )
 IN
 ) || out+=$'\n'"stopped"
-  same "keep, swarm" "$out" 31
+  same "keep, swarm" "$out" 30
 }
 # What happens to the files themselves: a full disk, a rotation that fails, what
 # a node says of itself. The installers' own functions, with stubs around them.

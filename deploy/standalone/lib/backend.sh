@@ -186,8 +186,8 @@ backend::_render_common_env() {
   # --mongo-username / --mongo-password (or parsed from URI). Local mode:
   # mint our own and store in secrets.env. Granular env wins over secret store.
   if [ "${ELCHI_MONGO_MODE:-local}" = "external" ]; then
-    mongo_user=${ELCHI_MONGO_USERNAME:-$(secrets::value ELCHI_MONGO_USERNAME)}
-    mongo_pwd=${ELCHI_MONGO_PASSWORD:-$(secrets::value ELCHI_MONGO_PASSWORD)}
+    mongo_user=${ELCHI_MONGO_USERNAME:-}
+    mongo_pwd=${ELCHI_MONGO_PASSWORD:-}
   else
     mongo_user=$(secrets::value ELCHI_MONGO_USERNAME)
     mongo_pwd=$(secrets::value ELCHI_MONGO_PASSWORD)
@@ -307,8 +307,8 @@ backend::_render_config_prod_yaml() {
   mongo_hosts=${mongo_pair%|*}
   mongo_replset=${mongo_pair#*|}
   if [ "${ELCHI_MONGO_MODE:-local}" = "external" ]; then
-    mongo_user=${ELCHI_MONGO_USERNAME:-$(secrets::value ELCHI_MONGO_USERNAME)}
-    mongo_pwd=${ELCHI_MONGO_PASSWORD:-$(secrets::value ELCHI_MONGO_PASSWORD)}
+    mongo_user=${ELCHI_MONGO_USERNAME:-}
+    mongo_pwd=${ELCHI_MONGO_PASSWORD:-}
     mongo_auth_mech=${ELCHI_MONGO_AUTH_MECHANISM:-}
   else
     mongo_user=$(secrets::value ELCHI_MONGO_USERNAME)

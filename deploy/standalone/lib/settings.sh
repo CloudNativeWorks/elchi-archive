@@ -74,6 +74,15 @@ settings::load() {
   else
     for key in "${!SETTINGS_NOW[@]}"; do kept[$key]=${SETTINGS_NOW[$key]}; done
     left=$SETTINGS_UNREAD
+    # TLS that is as the port alone would have it was not chosen: it goes on
+    # following the port.
+    if [ "${SETTINGS_TLS_BY_PORT:-0}" = 1 ]; then
+      case "${kept[ELCHI_PORT]:-}:${kept[ELCHI_TLS_ENABLED]:-}" in
+        80:false) unset 'kept[ELCHI_TLS_ENABLED]' ;;
+        80:*|:*) ;;
+        *:true) unset 'kept[ELCHI_TLS_ENABLED]' ;;
+      esac
+    fi
   fi
 
   # The database is one address: a new one takes no part of the one before.

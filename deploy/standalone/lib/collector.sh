@@ -62,8 +62,8 @@ collector::_mongo_uri() {
   pair=$(backend::_resolve_mongo_hosts)
 
   if [ "${ELCHI_MONGO_MODE:-local}" = "external" ]; then
-    user=${ELCHI_MONGO_USERNAME:-$(secrets::value ELCHI_MONGO_USERNAME)}
-    pwd=${ELCHI_MONGO_PASSWORD:-$(secrets::value ELCHI_MONGO_PASSWORD)}
+    user=${ELCHI_MONGO_USERNAME:-}
+    pwd=${ELCHI_MONGO_PASSWORD:-}
   else
     user=$(secrets::value ELCHI_MONGO_USERNAME)
     pwd=$(secrets::value ELCHI_MONGO_PASSWORD)

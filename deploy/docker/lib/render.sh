@@ -138,7 +138,7 @@ render::_proto() {
 render::_mongo_target() {
   if [ "${ELCHI_MONGO_MODE:-local}" = "external" ]; then
     printf '%s\n' "${ELCHI_MONGO_HOSTS:?external MongoDB requires --mongo-uri or --mongo-hosts}" "${ELCHI_MONGO_REPLICASET:-}" \
-      "${ELCHI_MONGO_USERNAME:-$(sec ELCHI_MONGO_USERNAME)}" "${ELCHI_MONGO_PASSWORD:-$(sec ELCHI_MONGO_PASSWORD)}"
+      "${ELCHI_MONGO_USERNAME:-}" "${ELCHI_MONGO_PASSWORD:-}"
   elif render::_ha; then
     # HA: 3-member replica set across elchi-mongo-1..N (ports embedded).
     printf '%s\n' "$(render::_mongo_member_hosts)" "${ELCHI_MONGO_REPLICASET:-elchi-rs}" "$(sec ELCHI_MONGO_USERNAME)" "$(sec ELCHI_MONGO_PASSWORD)"

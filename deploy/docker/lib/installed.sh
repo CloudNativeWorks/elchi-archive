@@ -95,6 +95,8 @@ installed::read() {
     # The first label of the zone's contact is the mailbox.
     if settings::take ELCHI_GSLB_ADMIN_EMAIL "${CONFIG_DIR}/coredns-zones/${SETTINGS_NOW[ELCHI_GSLB_ZONE]:-none}.db" '^@ IN SOA [^ ]+ ([^ ]+)\. \('; then
       settings::now ELCHI_GSLB_ADMIN_EMAIL "${SETTINGS_NOW[ELCHI_GSLB_ADMIN_EMAIL]/./@}"
+      # The zone's own default follows the zone.
+      [ "${SETTINGS_NOW[ELCHI_GSLB_ADMIN_EMAIL]}" != "hostmaster@${SETTINGS_NOW[ELCHI_GSLB_ZONE]}" ] || settings::now ELCHI_GSLB_ADMIN_EMAIL ''
     fi
   fi
 
