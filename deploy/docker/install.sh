@@ -665,6 +665,56 @@ clickhouse_ha_init() {
   done
 }
 
+# ----- metric queries ------------------------------------------------------
+# metrics_controllers_old — does a controller of the running stack not answer
+# the UI's metric queries? By the image of every task that is up. One that
+# cannot be read counts as old; no controller service at all is a new stack.
+metrics_controllers_old() {
+  local services images img
+  services=$(docker service ls --format '{{.Name}}') || return 0
+  services=$(grep -E "^${STACK_NAME}_elchi-controller-node[0-9]+\$" <<<"$services") || return 1
+  # shellcheck disable=SC2086 # one word per service
+  images=$(docker service ps --no-trunc --filter desired-state=running --format '{{.Image}}' $services) || return 0
+  [ -n "$images" ] || return 0
+  while IFS= read -r img; do
+    img=${img%%@*}
+    ver::has_metrics_route "${img##*:}" || return 0
+  done <<<"$images"
+  return 1
+}
+
+# metrics_gate — before rendering: the front Envoy and the controllers are
+# updated at the same time, so while an old controller is up the metric
+# queries stay at VictoriaMetrics.
+metrics_gate() {
+  local first; first=$(render::_variants | sed -n 1p)
+  if ! ver::has_metrics_route "$first"; then
+    log::warn "metric queries (/api/v1/query, /api/v1/query_range) stay open to everybody who reaches the published port: ${first} has no signed-in answer for them (ELCHI_METRICS_ROUTE_SINCE='${ELCHI_METRICS_ROUTE_SINCE:-}')"
+  elif metrics_controllers_old; then
+    ELCHI_METRICS_PENDING=1
+    log::info "metric queries move to the controller once every controller is new"
+  fi
+}
+
+# metrics_close — after the wait: every controller is new, so the front Envoy
+# can send the metric queries there. One more roll of the Envoy, once.
+metrics_close() {
+  [ "${ELCHI_METRICS_PENDING:-0}" = 1 ] || return 0
+  if metrics_controllers_old; then
+    log::warn "metric queries are still open to everybody who reaches the published port: an older controller is up. Re-run this command when it is gone."
+    return 0
+  fi
+  log::step "Sending the metric queries to the controller"
+  ELCHI_METRICS_PENDING=0
+  render::envoy
+  stackgen::generate
+  etc_harden
+  verify_bind_sources
+  distribute_etc
+  deploy
+  health_wait
+}
+
 # ----- deploy --------------------------------------------------------------
 deploy() {
   log::step "Deploying stack '${STACK_NAME}'"
@@ -976,6 +1026,7 @@ main() {
   secrets::mint
   rotate_jwt
   tls_setup
+  metrics_gate
   render::all
   stackgen::generate
   etc_harden
@@ -984,6 +1035,7 @@ main() {
   deploy
   clickhouse_ha_init
   health_wait
+  metrics_close
   summary
 }
 

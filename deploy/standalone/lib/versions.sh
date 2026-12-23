@@ -28,6 +28,14 @@
 # derived per-variant (e.g. elchi-v1.6.20-... → release v1.6.20).
 ELCHI_DEFAULT_BACKEND_VARIANTS="elchi-v1.10.4-v0.15.0-envoy1.39.4"
 
+# The first elchi-backend release whose controller answers the UI's metric
+# queries (/api/v1/query, /api/v1/query_range) itself, for signed-in callers.
+# SET IT WHEN THAT RELEASE IS MADE, as "vX.Y.Z", here and in deploy/docker/versions.env.
+# From that release on the front Envoy sends the two paths to the controller;
+# for an older backend, or while this is empty, they stay where they were:
+# at VictoriaMetrics, which answers everybody who reaches the port.
+ELCHI_METRICS_ROUTE_SINCE=""
+
 # elchi UI bundle (static web assets served by nginx).
 ELCHI_DEFAULT_UI_VERSION="v1.9.4"
 

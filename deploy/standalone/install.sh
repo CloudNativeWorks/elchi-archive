@@ -1726,16 +1726,21 @@ orchestrate_node_sources() {
   log::info "cluster traffic comes from: ${ELCHI_NODE_SOURCES:-the --nodes addresses}"
 }
 
-# orchestrate_close_bridge <host>... — last step of the first upgrade from
-# an installer whose backends dialled the public address. Every node now
-# calls its own loopback listener, so the public one can refuse /bridge.*;
-# doing it node by node earlier would have cut off the nodes still waiting
-# for their turn. One more Envoy restart per node, once.
+# orchestrate_close_bridge <host>... — last step of an upgrade that closes
+# something on the front Envoy: /bridge.* after an installer whose backends
+# dialled the public address (every node now calls its own loopback
+# listener), the open metric queries after a backend that did not answer
+# them itself (every controller now does). Node by node earlier would have
+# cut off the nodes still waiting for their turn. One more Envoy restart per
+# node, once.
 orchestrate_close_bridge() {
-  [ "$(topology::cluster_field bridge_guard)" = "pending" ] || return 0
-  log::step "Closing the services' own gRPC paths on the public listener"
-  local topo="${ELCHI_ETC}/topology.full.yaml" host
-  topology::set_cluster_field bridge_guard on
+  local topo="${ELCHI_ETC}/topology.full.yaml" host key closing=''
+  for key in bridge_guard metrics_guard; do
+    [ "$(topology::cluster_field $key)" != "pending" ] || closing+=" $key"
+  done
+  [ -n "$closing" ] || return 0
+  log::step "Closing what the front Envoy no longer has to serve"
+  for key in $closing; do topology::set_cluster_field "$key" on; done
   envoy::render_bootstrap
   for host in "$@"; do
     # One node at a time, each back on its port before the next goes down.
@@ -1755,7 +1760,8 @@ orchestrate_close_bridge() {
         wait_for_tcp 127.0.0.1 ${ELCHI_PORT:-443} 30"
     fi || die "${host}: envoy did not take the new config; re-run the upgrade"
   done
-  log::ok "/bridge.* is answered only on each node's loopback listener"
+  [[ "$closing" != *bridge_guard* ]] || log::ok "/bridge.* is answered only on each node's loopback listener"
+  [[ "$closing" != *metrics_guard* ]] || log::ok "metric queries go to the controller, which asks for a session or an API token"
 }
 
 # _orchestrate_remote_phase <host> <node-index> <bundle-key> <phase>

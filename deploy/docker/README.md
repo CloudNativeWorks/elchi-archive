@@ -142,8 +142,14 @@ grafana,ui}.sh`, but with these deliberate Docker divergences:
   on the overlay and avoids propagating the self-signed CA into every backend
   container. (`REGISTRY_TLS_ENABLED: false`.) The published port refuses
   `/bridge.*` with 403; attach only trusted containers to the overlay.
-- **The published port** serves only `/api/v1/query` and `/api/v1/query_range`
-  of VictoriaMetrics and drops a client's own `x-target-cluster` header.
+- **The published port** sends `/api/v1/query` and `/api/v1/query_range` to
+  the controller, which asks for a session or an API token with `metrics:read`
+  and answers with what the caller may see. That needs a backend from
+  `ELCHI_METRICS_ROUTE_SINCE` (`versions.env`) on; with an older one, and
+  during the upgrade until every controller is new, VictoriaMetrics answers
+  the two paths to everybody who reaches the port, and the installer says so.
+  Nothing else of VictoriaMetrics is served, and a client's own
+  `x-target-cluster` header is dropped.
 - **MongoDB** runs standalone with a scoped `elchi` app user created via a
   first-init script (mirroring the standalone app user); no replica set.
 - **Configs & secrets are host bind-mounts**, not Swarm `configs:`/`secrets:`.

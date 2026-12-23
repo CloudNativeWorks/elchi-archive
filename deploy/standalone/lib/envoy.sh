@@ -456,15 +456,19 @@ EOF
 EOF
   fi
 
-  # VictoriaMetrics: only the two read endpoints the UI queries. The rest of
-  # /api/v1/ (import, write, admin/tsdb/delete_series, ...) would let anyone
-  # who reaches this port write or delete metrics; it falls through to the
-  # routes below. Same list as the Helm chart's gateway.
-  local vm_path
+  # The UI's two metric queries go to the controller: it asks for a session
+  # or an API token and has VictoriaMetrics read what the caller may see.
+  # The rest of /api/v1/ (import, write, admin/tsdb/delete_series, ...) would
+  # let anyone who reaches this port write or delete metrics; it falls
+  # through to the routes below. Same list as the Helm chart's gateway.
+  # Until every controller knows the two paths (metrics_guard, topology.sh)
+  # they stay at VictoriaMetrics, or the UI's charts would be empty.
+  local vm_path vm_cluster=victoriametrics-cluster
+  [ "$(topology::cluster_field metrics_guard)" != "on" ] || vm_cluster=controller-rest-cluster
   for vm_path in /api/v1/query_range /api/v1/query; do
     cat <<EOF
               - match: {path: "${vm_path}"}
-                route: {cluster: victoriametrics-cluster}
+                route: {cluster: ${vm_cluster}, timeout: 60s}
                 typed_per_filter_config:
                   envoy.filters.http.cors:
                     "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.CorsPolicy
@@ -942,6 +946,7 @@ EOF
             address:
               socket_address: {address: ${m1_name}, port_value: ${ELCHI_PORT_GRAFANA}}
 
+  # used until every controller answers metric queries (envoy::_emit_route_config)
   - name: victoriametrics-cluster
     connect_timeout: 1s
     type: STRICT_DNS

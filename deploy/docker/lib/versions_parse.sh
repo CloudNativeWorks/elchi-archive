@@ -36,6 +36,15 @@ ver::envoy_full() {
   printf '%s' "${match#envoy}"
 }
 
+# ver::has_metrics_route <tag> — does a controller of this backend answer
+# the UI's metric queries (ELCHI_METRICS_ROUTE_SINCE, versions.env)?
+ver::has_metrics_route() {
+  local have=${1#elchi-} since=${ELCHI_METRICS_ROUTE_SINCE:-} number='^v[0-9]+\.[0-9]+\.[0-9]+$'
+  have=${have%%-*}
+  [[ "$since" =~ $number && "$have" =~ $number ]] || return 1
+  [ "$(printf '%s\n' "$since" "$have" | sort -V | head -n1)" = "$since" ]
+}
+
 # Per-node control-plane service naming now lives in lib/render.sh
 # (render::_cp_svc / render::_ctrl_svc) + lib/stackgen.sh, because identity is
 # per (node, variant): node<i>-controlplane-<X.Y.Z>, auto-derived from the

@@ -6,7 +6,7 @@
 #   tools/edge-test.sh standalone   # render 1 node, 3 nodes, IPv6, external VM: valid, and routed as intended
 #   tools/edge-test.sh swarm        # the same for the Docker Swarm stack, 1 and 3 nodes
 #   tools/edge-test.sh helm         # the same for the Helm chart's gateway, with and without TLS
-#   tools/edge-test.sh upgrade      # an older installation closes /bridge.* only after its last node
+#   tools/edge-test.sh upgrade      # an older installation closes /bridge.* and the open metric queries only after its last node
 #   tools/edge-test.sh firewall     # real ufw and firewalld: cluster ports for the cluster only
 #
 # Needs: docker, go (builds tools/edge-stub), helm and the sibling elchi-helm
@@ -35,6 +35,9 @@ like(){ # like WHAT PATTERN GOT
 ARCH=$(docker version -f '{{.Server.Arch}}')
 ENVOY=$(sed -n 's/.*ELCHI_DEFAULT_ENVOY_VERSION:*=*"*\(v[0-9.]*\).*/\1/p' "$HERE/deploy/standalone/lib/versions.sh" | head -1)
 VARIANTS=elchi-v1.0.0-v0.15.0-envoy1.40.2,elchi-v1.0.0-v0.15.0-envoy1.39.4
+# The backend from which on the controller answers metric queries, in the
+# sources under test; OLD is from before it.
+SINCE=v1.0.0; OLD=${VARIANTS//v1.0.0/v0.10.9}
 BOX=''
 
 box(){ # box IMAGE [docker args] — a container holding the sources, in $BOX
@@ -42,6 +45,7 @@ box(){ # box IMAGE [docker args] — a container holding the sources, in $BOX
   BOX=$(docker run -q -d --init --platform "linux/$ARCH" "$@" --entrypoint sleep -u 0 "$image" 3600); BOXES+=("$BOX")
   docker exec "$BOX" mkdir -p /t
   COPYFILE_DISABLE=1 tar -C "$SRC" --no-xattrs -cf - deploy | docker exec -i "$BOX" tar -C /t -xf -
+  docker exec "$BOX" sed -i "s/^ELCHI_METRICS_ROUTE_SINCE=.*/ELCHI_METRICS_ROUTE_SINCE=\"$SINCE\"/" /t/deploy/standalone/lib/versions.sh /t/deploy/docker/versions.env
 }
 sh_in(){ docker exec -i "$BOX" bash -euo pipefail -s -- "$@"; }
 
@@ -97,14 +101,22 @@ settle(){ # settle URL TARGET WANT — until the registry is healthy and asked
   bad "the registry's routing decision never took effect on $1"
 }
 
-# What must hold on any front listener.
-# edge WHAT URL UI VM CP_NAME CP CTRL_NAME CTRL
-edge(){
-  local w=$1 u=$2 ui=$3 vm=$4 cpn=$5 cp=$6 cn=$7 c=$8 p
-  settle "$u" "$cpn" "$cp"
+# metrics WHAT URL UPSTREAM — where the UI's metric queries end up
+metrics(){
+  local p
   for p in /api/v1/query_range /api/v1/query; do
-    like "$w: $p reaches the metrics store" "200 $vm grpc=" "$(ask "$u$p?query=up")"
+    like "$1: $p goes to $3" "200 $3 grpc=" "$(ask "$2$p?query=up")"
+    like "$1: $p from the UI too" "200 $3 grpc=" "$(ask -H "from-elchi:yes" "$2$p?query=up")"
   done
+}
+
+# What must hold on any front listener.
+# edge WHAT URL UI REST CP_NAME CP CTRL_NAME CTRL
+edge(){
+  local w=$1 u=$2 ui=$3 rest=$4 cpn=$5 cp=$6 cn=$7 c=$8 p
+  settle "$u" "$cpn" "$cp"
+  metrics "$w" "$u" "$rest" # the controller, which asks who calls
+  like "$w: whatever instance the caller names" "200 $rest grpc=" "$(ask -H "x-target-cluster:$cpn" "$u/api/v1/query?query=up")"
   for p in /api/v1/import /api/v1/write /api/v1/admin/tsdb/delete_series /api/v1/query/../import /api/v1/queryx; do
     like "$w: $p does not" "200 $ui grpc=" "$(ask "$u$p")"
   done
@@ -180,18 +192,32 @@ step_standalone(){
     route $y - "443 8080 19000" || { bad "$n: envoy did not start"; continue; }
     local last=${names##*,} cp ctrl
     cp="$last-controlplane-1.39.4:1991"; ctrl="$last-controller:1960"
-    edge "$n, public" https://127.0.0.1:443 "n*:8081" "n1*:8428" "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl"
-    edge "$n, internal" http://127.0.0.1:8080 "n*:8081" "n1*:8428" "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl"
+    edge "$n, public" https://127.0.0.1:443 "n*:8081" "n*-controller:1980" "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl"
+    edge "$n, internal" http://127.0.0.1:8080 "n*:8081" "n*-controller:1980" "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl"
     bridge "$n" https://127.0.0.1:443 http://127.0.0.1:8080 '*:1870' "$last-controlplane-1.39.4" "$cp"
     agents "$n" https://127.0.0.1:443 'n*-controller:1980' "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl" '*:18090' '*:4317'
     like "$n: every node's :19000 reaches ClickHouse" "200 *:9000 grpc=" "$(ask http://127.0.0.1:19000/)"
     late "$n" $y "443 8080 19000" http://127.0.0.1:8080 "$last-controlplane-1.39.4" "$cp"
   done
+  n="standalone, a backend without the metrics route"
+  VARIANTS=$OLD render_standalone "ELCHI_NODES=10.0.0.1 ELCHI_NODE_HOSTNAMES=n1 ELCHI_MAIN_ADDRESS=elchi.example.com" && {
+    validate "$n" $y
+    is "$n: the installer says so" 1 "$(grep -c 'metric queries .* stay open to everybody' "$WORK/render.log" || true)"
+    if route $y - "443 8080 19000"; then metrics "$n" https://127.0.0.1:443 "n1*:8428"; else bad "$n: envoy did not start"; fi; }
+  is "the two installers name the same backend for it" 1 "$(grep -h '^ELCHI_METRICS_ROUTE_SINCE=' "$SRC"/deploy/standalone/lib/versions.sh "$SRC"/deploy/docker/versions.env | sort | uniq -c | awk '$1 == 2 {n++} END {print n+0}')"
   render_standalone "ELCHI_NODES=fd00::1,fd00::2 ELCHI_NODE_HOSTNAMES=n1,n2 ELCHI_MAIN_ADDRESS=fd00::1" \
     && { validate "standalone, IPv6" $y; backend_calls "standalone, IPv6" '/etc/elchi/elchi-v*/common.env /etc/elchi/elchi-v*/config-prod.yaml' "$own"; }
   render_standalone "ELCHI_NODES=10.0.0.1 ELCHI_NODE_HOSTNAMES=n1 ELCHI_MAIN_ADDRESS=10.0.0.1 ELCHI_VM_MODE=external ELCHI_VM_ENDPOINT=http://vm.example.com:8428" \
     && { validate "standalone, external VM" $y
          is "standalone, external VM: two exact routes per listener" 4 "$(docker exec "$BOX" grep -cE 'match: \{path: "/api/v1/(query|query_range)"\}' $y)"; }
+}
+# render_swarm NODES [ENV=...]
+render_swarm(){
+  docker exec "$BOX" bash -c "rm -rf /etc/elchi/config /etc/elchi/secrets; env ELCHI_NODES=$1 ${2:-} ELCHI_BACKEND_VARIANTS=$VARIANTS ELCHI_MAIN_ADDRESS=10.0.0.1 bash -c '
+      set -Eeuo pipefail; export ELCHI_ETC=/etc/elchi ELCHI_DOCKER_DIR=/t/deploy/docker; export CONFIG_DIR=\$ELCHI_ETC/config SECRETS_DIR=\$ELCHI_ETC/secrets TLS_DIR=\$ELCHI_ETC/tls; mkdir -p \$CONFIG_DIR \$SECRETS_DIR
+      cd \$ELCHI_DOCKER_DIR; for m in versions.env lib/common.sh lib/versions_parse.sh lib/secrets.sh lib/render.sh; do . ./\$m; done
+      secrets::mint; render::envoy; i=0; for v in \${ELCHI_BACKEND_VARIANTS//,/ }; do render::config_prod \$v \$i; i=\$((i+1)); done'" >"$WORK/render.log" 2>&1 \
+    || { bad "swarm ($*): render: $(tail -3 "$WORK/render.log")"; return 1; }
 }
 step_swarm(){
   echo "== swarm: envoy $ENVOY =="
@@ -199,26 +225,62 @@ step_swarm(){
   local n nodes y=/etc/elchi/config/envoy.yaml
   for nodes in host1 host1,host2,host3; do
     n="swarm, $(tr ',' '\n' <<<"$nodes" | wc -l | tr -d ' ') node(s)"
-    docker exec "$BOX" bash -c "rm -rf /etc/elchi/config /etc/elchi/secrets; env ELCHI_NODES=$nodes ELCHI_BACKEND_VARIANTS=$VARIANTS ELCHI_MAIN_ADDRESS=10.0.0.1 bash -c '
-      set -Eeuo pipefail; export ELCHI_ETC=/etc/elchi ELCHI_DOCKER_DIR=/t/deploy/docker; export CONFIG_DIR=\$ELCHI_ETC/config SECRETS_DIR=\$ELCHI_ETC/secrets TLS_DIR=\$ELCHI_ETC/tls; mkdir -p \$CONFIG_DIR \$SECRETS_DIR
-      cd \$ELCHI_DOCKER_DIR; for m in versions.env lib/common.sh lib/versions_parse.sh lib/secrets.sh lib/render.sh; do . ./\$m; done
-      secrets::mint; render::envoy; i=0; for v in \${ELCHI_BACKEND_VARIANTS//,/ }; do render::config_prod \$v \$i; i=\$((i+1)); done'" >"$WORK/render.log" 2>&1 \
-      || { bad "$n: render: $(tail -3 "$WORK/render.log")"; continue; }
+    render_swarm "$nodes" || continue
     docker exec "$BOX" bash -c "grep -oE '/[A-Za-z0-9/_.-]*server\.(crt|key)' $y | sort -u | while read -r f; do mkdir -p \$(dirname \$f); [ -f \$f ] || cp /etc/elchi/tls/\$(basename \$f) \$f; done"
     validate "$n" $y
     backend_calls "$n" '/etc/elchi/config/config-prod-*.yaml' 'ELCHI_INTERNAL_ADDRESS_PORT=elchi-envoy:8080 ELCHI_INTERNAL_COMMUNICATION=true REGISTRY_ADDRESS=elchi-envoy REGISTRY_PORT=8080 REGISTRY_TLS_ENABLED=false'
     # The UI's stub cannot share :8080 with the internal listener here.
     docker exec "$BOX" sed -E '/tasks\.elchi-ui/ s/port_value: 8080/port_value: 8088/' $y > "$WORK/swarm.yaml"; docker cp -q "$WORK/swarm.yaml" "$BOX:/t/swarm.yaml"
     route /t/swarm.yaml - "443 8080" || { bad "$n: envoy did not start"; continue; }
-    local last=node${nodes##*host} cp ctrl reg vm ui
+    local last=node${nodes##*host} cp ctrl reg rest ui
     cp="elchi-cp-1-39-4-$last:1991"; ctrl="elchi-controller-$last:1960"
-    reg=tasks.elchi-registry:1870; vm=elchi-victoriametrics:8428; ui=tasks.elchi-ui:8088
-    edge "$n, public" https://127.0.0.1:443 "$ui" "$vm" "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl"
-    edge "$n, internal" http://127.0.0.1:8080 "$ui" "$vm" "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl"
+    reg=tasks.elchi-registry:1870; rest='elchi-controller-node*:1980'; ui=tasks.elchi-ui:8088
+    edge "$n, public" https://127.0.0.1:443 "$ui" "$rest" "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl"
+    edge "$n, internal" http://127.0.0.1:8080 "$ui" "$rest" "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl"
     bridge "$n" https://127.0.0.1:443 http://127.0.0.1:8080 "$reg" "$last-controlplane-1.39.4" "$cp"
     agents "$n" https://127.0.0.1:443 'elchi-controller-node*:1980' "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl" 'elchi-collector:18090' 'elchi-otel:4317'
     late "$n" /t/swarm.yaml "443 8080" http://127.0.0.1:8080 "$last-controlplane-1.39.4" "$cp"
   done
+  local what env
+  for what in "a backend without the metrics route" "an old controller still up"; do
+    n="swarm, $what"; env=''; nodes=$OLD
+    [[ $what != *still* ]] || { env=ELCHI_METRICS_PENDING=1; nodes=$VARIANTS; }
+    VARIANTS=$nodes render_swarm host1 $env || continue
+    validate "$n" $y
+    docker exec "$BOX" sed -E '/tasks\.elchi-ui/ s/port_value: 8080/port_value: 8088/' $y > "$WORK/swarm.yaml"; docker cp -q "$WORK/swarm.yaml" "$BOX:/t/swarm.yaml"
+    if route /t/swarm.yaml - "443 8080"; then metrics "$n" https://127.0.0.1:443 elchi-victoriametrics:8428; else bad "$n: envoy did not start"; fi
+  done
+  # The installer's own order, with a docker that tells of these controllers.
+  n=$(sh_in "$VARIANTS" "$OLD" <<'IN' 2>&1
+cd /t/deploy/docker; for m in versions.env lib/common.sh lib/versions_parse.sh lib/render.sh; do . ./$m; done
+for f in metrics_controllers_old metrics_gate metrics_close; do eval "$(sed -n "/^$f()/,/^}/p" install.sh)"; done
+STACK_NAME=elchi new=${1%%,*} old=${2%%,*}
+docker(){ case "$1 $2" in
+  "service ls") [ "$UP" != fail ] || return 1; echo elchi_elchi-envoy; [ -z "$UP" ] || echo elchi_elchi-controller-node1; echo other_elchi-controller-node1 ;;
+  "service ps") local t; for t in $UP; do [ "$t" = none ] || echo "r.example:5000/x/elchi-backend:$t@sha256:aa"; done ;; esac; }
+for f in render::envoy stackgen::generate etc_harden verify_bind_sources distribute_etc; do eval "$f(){ :; }"; done
+deploy(){ render::_metrics_closed && echo -n " deploy:closed" || echo -n " deploy:open"; }; health_wait(){ :; }
+state(){ ELCHI_METRICS_PENDING=0 ELCHI_BACKEND_VARIANTS=$2 UP=$3
+  echo -n "$1:"; metrics_gate >/dev/null 2>&1; deploy; UP=$4; metrics_close > /t/close 2>&1; grep -oE ' deploy:[a-z]+| still open to' /t/close | tr -d '\n' || true; echo; }
+state "new stack" "$new" "" "$new"
+state "old backend" "$old" "$old" "$old"
+state "upgrade" "$new" "$old $old" "$new $new"
+state "upgrade, one controller left behind" "$new" "$old $old" "$new $old"
+state "the next run" "$new" "$new $new" "$new $new"
+state "nothing to be read" "$new" fail fail
+state "no task up" "$new" none none
+state "back to an old backend" "$old" "$new" "$old"
+IN
+) || n+=" (stopped)"
+  is "swarm: the metric queries move once every controller is new" \
+"new stack: deploy:closed
+old backend: deploy:open
+upgrade: deploy:open deploy:closed
+upgrade, one controller left behind: deploy:open still open to
+the next run: deploy:closed
+nothing to be read: deploy:open still open to
+no task up: deploy:open still open to
+back to an old backend: deploy:open" "$n"
 }
 
 step_helm(){
@@ -226,6 +288,11 @@ step_helm(){
   [[ -d $HELM_DIR/charts/elchi-stack ]] || { bad "helm: no elchi-helm checkout at $HELM_DIR (set HELM_DIR)"; return; }
   tag=$(awk '/^image:/{f=1} f && $1 == "tag:" {print $2; exit}' "$HELM_DIR/charts/elchi-stack/charts/envoy/values.yaml")
   echo "== helm: envoy $tag =="
+  # The chart as it is once elchi-stack.metricsRouteSince is set (to a
+  # release every tag is past); $CHART in the calls below.
+  local real=$HELM_DIR/charts/elchi-stack CHART=$WORK/chart
+  cp -R "$real" "$CHART"; since(){ perl -0pi -e 's/(define "elchi-stack.metricsRouteSince" -\}\}\n)[^{]*/$1'"$1"'/' "$CHART/templates/_helpers.tpl"; }
+  since v0.0.1
   envoy_box "$tag"
   for tls in false true; do
     chart --set global.envoy.tls.enabled=$tls | gateway > "$WORK/helm.yaml"
@@ -249,9 +316,25 @@ step_helm(){
   is "helm: a gateway that is open counts for nothing" "" "$(on_cluster envoy-service,envoy-internal,backends=unready,gateway=open false | gateway | bridges)"
   is "helm: no right to list the backends: the render fails, nothing is changed" listener_RENDER_FAILED "$(on_cluster envoy-service,envoy-internal,backends=forbidden false 2>"$WORK/err" | gateway | bridges)"
   is "helm: and names what is missing" 1 "$(grep -c 'statefulsets.*forbidden' "$WORK/err" || true)"
-  is "helm: not needed once closed" listener_0 "$(on_cluster envoy-service,envoy-internal,backends=forbidden,gateway=closed false | gateway | bridges)"
-  is "helm: nor with a fixed choice" listener_0 "$(on_cluster envoy-service,envoy-internal,backends=forbidden false --set global.envoy.publicBridge=closed | gateway | bridges)"
+  is "helm: not needed once closed" listener_0 "$(on_cluster envoy-service,envoy-internal,backends=forbidden,gateway=moved false | gateway | bridges)"
+  is "helm: nor with a fixed choice" listener_0 "$(on_cluster envoy-service,envoy-internal,backends=forbidden false --set global.envoy.publicBridge=closed,global.envoy.publicMetrics=closed | gateway | bridges)"
   is "helm: the rendered backends carry the address auto looks for" "3 envoy-internal.default:8080" "$(chart | awk '$1 == "elchi.io/internal-address:" {print $2}' | tr -d '"' | sort | uniq -c | awk '{print $1, $2}')"
+  # Where the metric queries go: metric LISTENERS' clusters of the config.
+  mroute(){ awk '/path: "\/api\/v1\/query"/{f=1} f && $1 == "cluster:" {print $2; f=0}' | sort -u | paste -sd' ' -; }
+  is "helm: a new install sends metric queries to the controller" controller-rest-cluster "$(on_cluster "" true | gateway | mroute)"
+  for st in none:"no controller to be seen" oldtag:"an old controller" unseen:"a change the cluster has not looked at" updating:"one pod to update" unready:"one pod not ready" surplus:"an old pod still there"; do
+    is "helm: an upgrade, ${st#*:}: they stay at VictoriaMetrics" victoriametrics-cluster "$(on_cluster "envoy-service,envoy-internal,backends=${st%%:*},gateway=closed" true | gateway | mroute)"
+  done
+  is "helm: the upgrade after the controllers rolled moves them" controller-rest-cluster "$(on_cluster envoy-service,envoy-internal,backends=new,gateway=closed true | gateway | mroute)"
+  is "helm: once moved, a controller that is down does not open them" controller-rest-cluster "$(on_cluster envoy-service,envoy-internal,backends=unready,gateway=moved true | gateway | mroute)"
+  is "helm: moved at once when told so" controller-rest-cluster "$(on_cluster envoy-service,backends=oldtag true --set global.envoy.publicMetrics=closed | gateway | mroute)"
+  is "helm: back to an older backend they return" victoriametrics-cluster "$(on_cluster envoy-service,envoy-internal,backends=new,gateway=moved true --set 'global.versions[0].tag=v0.0.0-v0.15.0-envoy1.40.2' | gateway | mroute)"
+  mnotes(){ VERB=install on_cluster "$1" false "${@:2}" 2>/dev/null | sed -n '/^NOTES:/,$p' | grep -iE -A6 '^ *!*[! ]*metric queries' | sed 's/^ *//' ; }
+  like "helm notes: metric queries ask for a login" "Metric queries*ask for a login.*" "$(mnotes "")"
+  like "helm notes, during the upgrade: open, and the command that closes them" "*OPEN to everybody*helm upgrade t *" "$(mnotes envoy-service,backends=oldtag)"
+  like "helm notes, an older backend: open, and why" "*OPEN to everybody*has no signed-in answer*" "$(mnotes "" --set 'global.versions[0].tag=v0.0.0-v0.15.0-envoy1.40.2')"
+  is "helm: without a release named for it they stay at VictoriaMetrics" "$([[ -n $(sed -n '/define "elchi-stack.metricsRouteSince"/{n;/^v/p;}' "$real/templates/_helpers.tpl") ]] && echo set || echo victoriametrics-cluster)" \
+    "$([[ -n $(sed -n '/define "elchi-stack.metricsRouteSince"/{n;/^v/p;}' "$real/templates/_helpers.tpl") ]] && echo set || CHART=$real chart | gateway | mroute)"
   notes(){ VERB=install on_cluster "$1" false "${@:2}" 2>/dev/null | sed -n '/^NOTES:/,$p' | grep -E '/bridge|helm upgrade' | sed 's/^ *//' ; }
   like "helm notes, open: still public, and the command that closes it" "*STILL PUBLIC*
 *helm upgrade t elchi/elchi-stack --version $(awk '/^version:/{print $2}' "$HELM_DIR/charts/elchi-stack/Chart.yaml") -n default --reuse-values*" "$(notes envoy-service)"
@@ -266,7 +349,7 @@ step_helm(){
     "$(awk '/^---/{f=0} /^  name: envoy-internal$/{f=1} f && ($1 == "type:" || $1 == "targetPort:" || $2 == "port:") {print $NF}' "$WORK/all.yaml" | paste -sd' ' -)"
   is "helm: which is the internal listener's" "1988 1988" "$(awk '$2 == "containerPort:" {p=$3} $1 == "name:" && $2 == "internal" {print p}' "$WORK/all.yaml") $(awk '/name: listener_internal/{f=1} f && $1 == "port_value:" {print $2; f=0}' "$WORK/all.yaml")"
   # A copy of the chart with another internal address: its backends roll.
-  cp -R "$HELM_DIR/charts/elchi-stack" "$WORK/moved"
+  cp -R "$CHART" "$WORK/moved"
   sed -i.bak 's/^envoy-internal\.{{/envoy-other.{{/' "$WORK/moved/templates/_helpers.tpl"
   is "helm: another internal address rolls the backends" "same differs" \
     "$([[ $(rolls) == $(rolls) ]] && echo same) $([[ $(rolls) == $(CHART=$WORK/moved rolls) ]] || echo differs)"
@@ -276,7 +359,7 @@ step_helm(){
   route /t/helm.yaml - "1988 1989" || { bad "helm: envoy did not start"; return; }
   cp=$(grep -oE 'exact: "elchi-control-plane-[^"]*' "$WORK/helm.yaml" | head -1 | cut -d'"' -f2)
   ctrl=$(grep -oE 'exact: "elchi-controller-[^"]*' "$WORK/helm.yaml" | head -1 | cut -d'"' -f2)
-  edge helm http://127.0.0.1:1989 "$(helm_up elchi-cluster)" "$(helm_up victoriametrics-cluster)" \
+  edge helm http://127.0.0.1:1989 "$(helm_up elchi-cluster)" "$(helm_up controller-rest-cluster)" \
     "$cp" "$(helm_up "control-plane-cluster-${cp#elchi-control-plane-}")" "$ctrl" "$(helm_up "controller-grpc-cluster-${ctrl#elchi-controller-}")"
   cpu=$(helm_up "control-plane-cluster-${cp#elchi-control-plane-}")
   agents helm http://127.0.0.1:1989 "$(helm_up controller-rest-cluster)" "$cp" "$cpu" \
@@ -303,7 +386,8 @@ state = dict(s.split("=") for s in have if "=" in s)
 own = {"labels": {"app.kubernetes.io/managed-by": "Helm"}, "annotations": {"meta.helm.sh/release-name": "t", "meta.helm.sh/release-namespace": "default"}}
 def workload(kind, name, app, bad=""):
     o = {"kind": kind, "apiVersion": "apps/v1", "metadata": {"name": name, "namespace": "default", "generation": 4, "annotations": own["annotations"], "labels": dict(own["labels"], app=app)},
-         "spec": {"replicas": 2, "template": {"metadata": {"annotations": {"elchi.io/internal-address": "envoy-internal.default:8080"}}}},
+         "spec": {"replicas": 2, "template": {"metadata": {"annotations": {"elchi.io/internal-address": "envoy-internal.default:8080"}},
+             "spec": {"containers": [{"name": "side", "image": "x"}, {"name": app, "image": "r.example:5000/x/elchi-backend:" + ("v0.0.0" if bad == "oldtag" else "v1.0.0") + "-v0.15.0-envoy1.40.2"}]}}},
          "status": {"observedGeneration": 4, "replicas": 2, "updatedReplicas": 2, "readyReplicas": 2}}
     if bad == "old": o["spec"]["template"]["metadata"] = {}
     if bad == "unseen": o["status"]["observedGeneration"] = 3
@@ -332,7 +416,7 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p[-1] == "statefulsets": o = {"kind": "StatefulSetList", "apiVersion": "apps/v1", "metadata": {}, "items": sets}
         elif p[-1] == "elchi-registry" and p[-2] == "deployments" and reg: o = reg
         elif p[-1] == "envoy-config" and "gateway" in state: o = {"kind": "ConfigMap", "apiVersion": "v1", "metadata": dict(own, name=p[-1], namespace="default"),
-            "data": {"envoy.yaml": "routes:\n- match:\n    prefix: \"/bridge.\"\n  direct_response:\n    status: 403\n" if state["gateway"] == "closed" else "routes: []\n"}}
+            "data": {"envoy.yaml": "routes:\n- match:\n    prefix: \"/bridge.\"\n  direct_response:\n    status: 403\n" + ("- match:\n    path: \"/api/v1/query\"\n  route:\n    cluster: controller-rest-cluster\n" if state["gateway"] == "moved" else "") if state["gateway"] != "open" else "routes: []\n"}}
         elif p[-1] == "secrets": o = {"kind": "SecretList", "apiVersion": "v1", "metadata": {}, "items": []}
         elif p[-1] == "services": o = {"kind": "ServiceList", "apiVersion": "v1", "metadata": {}, "items": []}
         elif p[-2:-1] == ["services"] and p[-1] in have:
@@ -361,16 +445,17 @@ step_upgrade(){
   echo "== upgrade: an installation from before the /bridge.* rule =="
   envoy_box "$ENVOY"
   local out
-  out=$(sh_in "$VARIANTS" <<'IN' 2>&1
+  out=$(sh_in "$VARIANTS" "$OLD" <<'IN' 2>&1
 export ELCHI_BACKEND_VARIANTS=$1 ELCHI_NODES=10.0.0.1,10.0.0.2 ELCHI_NODE_HOSTNAMES=n1,n2 ELCHI_MAIN_ADDRESS=10.0.0.1
 . /t/standalone.sh
 eval "$(sed -n '/^orchestrate_close_bridge()/,/^}/p' install.sh)"
 T=$ELCHI_ETC/topology.full.yaml
 closed(){ grep -c 'match: {prefix: "/bridge\."}' "$ENVOY_CONFIG" || true; }
-state(){ echo "$1 guard=$(topology::cluster_field bridge_guard) refused=$(closed)"; }
+metrics(){ grep -A1 'match: {path: "/api/v1/query' "$ENVOY_CONFIG" | grep -oE 'cluster: [a-z-]+' | sort | uniq -c | awk '{print $1 $3}' | paste -sd, -; }
+state(){ echo "$1 guard=$(topology::cluster_field bridge_guard),$(topology::cluster_field metrics_guard) refused=$(closed) metrics=$(metrics)"; }
 run(){ topology::compute >/dev/null 2>&1; envoy::render_bootstrap >/dev/null 2>&1; }
 rm -f "$T"; run; state fresh
-sed -i '/bridge_guard/d' "$T"; run; state old-first-node
+sed -i '/_guard/d' "$T"; run; state old-first-node
 run; state old-rerun-after-abort
 # Both nodes: M1 applies here, the other gets the files; the order is kept.
 ssh::is_local(){ [ "$1" = 10.0.0.1 ]; }
@@ -380,20 +465,38 @@ ssh::scp(){ echo "scp $2 $(basename "$3")"; }
 ssh::run_sudo(){ [ "$FAIL" = 0 ] || return 1; echo "sudo $1"; bash -n -c "$4"; }
 FAIL=0; orchestrate_close_bridge 10.0.0.1 10.0.0.2 2>/dev/null | grep -E '^(apply|scp|sudo)'; state closed
 orchestrate_close_bridge 10.0.0.1 10.0.0.2 2>/dev/null; run; state next-upgrade
+# A backend without the metrics route, then one with it: the second is the
+# installation of today, /bridge.* closed long ago.
+new=$ELCHI_BACKEND_VARIANTS; ELCHI_BACKEND_VARIANTS=$2; run; state old-backend
+orchestrate_close_bridge 10.0.0.1 10.0.0.2 2>/dev/null; state old-backend-done
+ELCHI_BACKEND_VARIANTS=$new; run; state new-backend-first-node; run; state new-backend-rerun
+orchestrate_close_bridge 10.0.0.1 10.0.0.2 2>/dev/null | grep -E '^(apply|scp|sudo)'; state new-backend-done
+ELCHI_BACKEND_VARIANTS=${2%%,*},${new##*,}; run; state old-controller-new-control-plane
+ELCHI_BACKEND_VARIANTS=$new
 sed -i 's/bridge_guard: on/bridge_guard: pending/' "$T"
 FAIL=1; (orchestrate_close_bridge 10.0.0.1 10.0.0.2) >/dev/null 2>&1 && echo "a node that failed was ignored" || echo "a node that failed stops the run"
 IN
 ) || bad "upgrade: $(tail -3 <<<"$out")"
-  is "fresh install refuses from the start; an upgrade only after its last node, and stays so" \
-"fresh guard=on refused=1
-old-first-node guard=pending refused=0
-old-rerun-after-abort guard=pending refused=0
+  is "a fresh install refuses from the start and asks who queries metrics; an upgrade only after its last node, and stays so" \
+"fresh guard=on,on refused=1 metrics=4controller-rest-cluster
+old-first-node guard=pending,pending refused=0 metrics=4victoriametrics-cluster
+old-rerun-after-abort guard=pending,pending refused=0 metrics=4victoriametrics-cluster
 apply M1 refused=1
 scp 10.0.0.2 topology.full.yaml
 scp 10.0.0.2 envoy.yaml
 sudo 10.0.0.2
-closed guard=on refused=1
-next-upgrade guard=on refused=1
+closed guard=on,on refused=1 metrics=4controller-rest-cluster
+next-upgrade guard=on,on refused=1 metrics=4controller-rest-cluster
+old-backend guard=on,off refused=1 metrics=4victoriametrics-cluster
+old-backend-done guard=on,off refused=1 metrics=4victoriametrics-cluster
+new-backend-first-node guard=on,pending refused=1 metrics=4victoriametrics-cluster
+new-backend-rerun guard=on,pending refused=1 metrics=4victoriametrics-cluster
+apply M1 refused=1
+scp 10.0.0.2 topology.full.yaml
+scp 10.0.0.2 envoy.yaml
+sudo 10.0.0.2
+new-backend-done guard=on,on refused=1 metrics=4controller-rest-cluster
+old-controller-new-control-plane guard=on,off refused=1 metrics=4victoriametrics-cluster
 a node that failed stops the run" "$out"
   # --firewall / --no-firewall: upgrade.sh hands them to install.sh, which
   # knows them; saying nothing says nothing.

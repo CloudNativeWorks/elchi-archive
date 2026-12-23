@@ -87,6 +87,13 @@ sec() {
 # ----- helpers -------------------------------------------------------------
 render::_variants() { csv_split "${ELCHI_BACKEND_VARIANTS:?ELCHI_BACKEND_VARIANTS not set}"; }
 
+# render::_metrics_closed — do the UI's metric queries go to the controller?
+# The controller runs the first variant; ELCHI_METRICS_PENDING: older ones
+# are still up.
+render::_metrics_closed() {
+  [ "${ELCHI_METRICS_PENDING:-0}" != 1 ] && ver::has_metrics_route "$(render::_variants | sed -n 1p)"
+}
+
 # Stateful tier replica count. 1 = standalone (Stage 1); >=3 = HA
 # (mongo replica set + ClickHouse Keeper cluster). Auto-derived from --nodes
 # count by install.sh: 1-2 nodes → 1, 3+ nodes → 3 (first 3 nodes only).
@@ -501,15 +508,19 @@ EOF
                 route: {cluster: registry-cluster, timeout: 0s, idle_timeout: 0s, max_stream_duration: {max_stream_duration: 0s, grpc_timeout_header_max: 0s}}
 EOF
   fi
-  # VictoriaMetrics: only the two read endpoints the UI queries. The rest of
-  # /api/v1/ (import, write, admin/tsdb/delete_series, ...) would let anyone
-  # who reaches this port write or delete metrics; it falls through to the
-  # routes below. Same list as the Helm chart's gateway.
-  local vm_path
+  # The UI's two metric queries go to the controller: it asks for a session
+  # or an API token and has VictoriaMetrics read what the caller may see.
+  # The rest of /api/v1/ (import, write, admin/tsdb/delete_series, ...) would
+  # let anyone who reaches this port write or delete metrics; it falls
+  # through to the routes below. Same list as the Helm chart's gateway.
+  # Until every controller knows the two paths (install.sh metrics_gate) they
+  # stay at VictoriaMetrics, or the UI's charts would be empty.
+  local vm_path vm_cluster=victoriametrics-cluster
+  ! render::_metrics_closed || vm_cluster=controller-rest-cluster
   for vm_path in /api/v1/query_range /api/v1/query; do
     cat <<EOF
               - match: {path: "${vm_path}"}
-                route: {cluster: victoriametrics-cluster}
+                route: {cluster: ${vm_cluster}, timeout: 60s}
                 typed_per_filter_config:
                   envoy.filters.http.cors:
                     "@type": type.googleapis.com/envoy.extensions.filters.http.cors.v3.CorsPolicy

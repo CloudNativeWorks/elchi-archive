@@ -204,6 +204,15 @@ topology::set_cluster_field() {
 # first word of a line, so a space would lose the rest of the list.
 topology::_csv() { csv_split "$1" | paste -sd, -; }
 
+# topology::has_metrics_route <tag> — does a controller of this backend answer
+# the UI's metric queries (ELCHI_METRICS_ROUTE_SINCE, versions.sh)?
+topology::has_metrics_route() {
+  local have=${1#elchi-} since=${ELCHI_METRICS_ROUTE_SINCE:-} number='^v[0-9]+\.[0-9]+\.[0-9]+$'
+  have=${have%%-*}
+  [[ "$since" =~ $number && "$have" =~ $number ]] || return 1
+  [ "$(printf '%s\n' "$since" "$have" | sort -V | head -n1)" = "$since" ]
+}
+
 # topology::cluster_field <key> [file] — one value of the `cluster:` block,
 # empty when the key (or the file) is missing.
 topology::cluster_field() {
@@ -397,6 +406,17 @@ topology::compute() {
     bridge_guard=$(topology::cluster_field bridge_guard "$topo")
     [ "$bridge_guard" = "on" ] || bridge_guard=pending
   fi
+  # metrics_guard — do the UI's metric queries go to the controller, which
+  # asks who calls? "off": this backend's controller does not know them, they
+  # stay at VictoriaMetrics. "pending": it does, but until the last node is
+  # done some controllers may be older (orchestrate_close_bridge again).
+  local metrics_guard=off
+  if topology::has_metrics_route "${variants[0]}"; then # the controller's
+    metrics_guard=on
+    [ ! -f "$topo" ] || [ "$(topology::cluster_field metrics_guard "$topo")" = "on" ] || metrics_guard=pending
+  else
+    log::warn "metric queries (/api/v1/query, /api/v1/query_range) stay open to everybody who reaches the front port: ${variants[0]} has no signed-in answer for them (ELCHI_METRICS_ROUTE_SINCE='${ELCHI_METRICS_ROUTE_SINCE:-}')"
+  fi
   # firewall — who manages the hosts' firewall:
   #   managed    this installer (a new installation)
   #   manual     the operator (--no-firewall), until --firewall
@@ -490,6 +510,7 @@ topology::compute() {
     printf '  install_collector: %s\n' "${ELCHI_INSTALL_COLLECTOR:-1}"
     printf '  clickhouse_mode: %s\n'    "${ELCHI_CLICKHOUSE_MODE:-local}"
     printf '  bridge_guard: %s\n'       "$bridge_guard"
+    printf '  metrics_guard: %s\n'      "$metrics_guard"
     printf '  firewall: %s\n'           "$firewall"
     printf '  firewall_round: %s\n'     "$firewall_round"
     # Who the host firewall lets reach the cluster ports (lib/firewall.sh):

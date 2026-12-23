@@ -263,7 +263,14 @@ and have no knob: **mongodb** (canonical major `8.0`), **clickhouse**
   credential) is refused with 403 on the public port. The backends call it
   through their own node's Envoy on `127.0.0.1:8080`, so this holds behind a
   load balancer, NAT, or a DNS name, and there is no address list to keep.
-- **VictoriaMetrics** answers only `/api/v1/query` and `/api/v1/query_range`.
+- **Metric queries** (`/api/v1/query`, `/api/v1/query_range`) go to the
+  controller, which asks for a session or an API token with `metrics:read` and
+  answers with what the caller may see. That needs a backend from
+  `ELCHI_METRICS_ROUTE_SINCE` (`lib/versions.sh`) on; with an older one, and
+  during the upgrade until the last node is done, VictoriaMetrics answers the
+  two paths to everybody who reaches the port, and the installer says so
+  (`metrics_guard` in `topology.full.yaml`). Nothing else of VictoriaMetrics
+  is served.
 - A client's own **`x-target-cluster`** header is dropped; only the registry
   chooses the instance.
 - **Cluster ports** (27017, 1870, 1960, 1980, 1990+, 3000, 8081, 8428, 9009,

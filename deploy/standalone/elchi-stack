@@ -1347,7 +1347,14 @@ cmd_endpoint_test() {
   }
 
   _probe "UI (nginx via envoy)"      "/"                          200
-  _probe "VictoriaMetrics /api/v1"   "/api/v1/query?query=up"     200
+  # metrics_guard on: the metric queries are the controller's, which answers
+  # 401 without a session. Otherwise this backend has no answer of its own
+  # and VictoriaMetrics answers everybody.
+  if grep -q '^  metrics_guard: on$' "$topo"; then
+    _probe "metric queries route"    "/api/v1/query?query=up"     401
+  else
+    _probe "metric queries (open)"   "/api/v1/query?query=up"     200
+  fi
   _probe "Grafana health"            "/grafana/api/health"        200
   # Appliance downloads are a plain browser GET, so they cannot carry the
   # from-elchi header that routes everything else to the controller: they
