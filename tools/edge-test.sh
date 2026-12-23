@@ -217,7 +217,7 @@ step_standalone(){
 render_swarm(){
   docker exec "$BOX" bash -c "rm -rf /etc/elchi/config /etc/elchi/secrets; env ELCHI_NODES=$1 ${2:-} ELCHI_BACKEND_VARIANTS=$VARIANTS ELCHI_MAIN_ADDRESS=10.0.0.1 bash -c '
       set -Eeuo pipefail; export ELCHI_ETC=/etc/elchi ELCHI_DOCKER_DIR=/t/deploy/docker; export CONFIG_DIR=\$ELCHI_ETC/config SECRETS_DIR=\$ELCHI_ETC/secrets TLS_DIR=\$ELCHI_ETC/tls; mkdir -p \$CONFIG_DIR \$SECRETS_DIR
-      cd \$ELCHI_DOCKER_DIR; for m in versions.env lib/common.sh lib/versions_parse.sh lib/secrets.sh lib/render.sh; do . ./\$m; done
+      cd \$ELCHI_DOCKER_DIR; for m in versions.env lib/common.sh lib/versions_parse.sh lib/settings.sh lib/secrets.sh lib/render.sh; do . ./\$m; done
       secrets::mint; render::envoy; i=0; for v in \${ELCHI_BACKEND_VARIANTS//,/ }; do render::config_prod \$v \$i; i=\$((i+1)); done'" >"$WORK/render.log" 2>&1 \
     || { bad "swarm ($*): render: $(tail -3 "$WORK/render.log")"; return 1; }
 }
@@ -516,7 +516,7 @@ for f in "" --firewall --no-firewall; do
   echo "[$f] $(bash upgrade.sh --backend-version="$1" $f 2>&1 | grep ARGS | grep -oE -- '--(no-)?firewall( |$)' | tr -d ' ')"
 done
 mv install.real install.sh
-set +u; eval "$(sed -n '/^parse_args()/,/^}/p' install.sh)"
+set +u; eval "$(sed -n '/^parse_args()/,/^}/p' install.sh)"; defaults(){ :; }
 for f in "" --firewall --no-firewall; do ELCHI_NO_FIREWALL=''; parse_args --nodes=a --main-address=a --port=443 $f; echo "parsed [$f] $ELCHI_NO_FIREWALL"; done
 IN
 ) || out+=" (stopped)"
