@@ -359,8 +359,8 @@ verify::_mongo_rs_leader() {
   err_file=$(mktemp)
   local attempt
   for attempt in 1 2 3; do
-    out=$("$mongo_cli" --quiet --host 127.0.0.1 --port 27017 \
-            -u "$user" -p "$pwd" --authenticationDatabase admin --eval '
+    out=$(ELCHI_MONGOSH_USER=$user ELCHI_MONGOSH_PWD=$pwd "$mongo_cli" --quiet --host 127.0.0.1 --port 27017 \
+            --eval "$MONGOSH_LOGIN"'
             try {
               var s = rs.status();
               var primary = s.members.filter(function(m){return m.stateStr==="PRIMARY";});

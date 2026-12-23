@@ -20,9 +20,8 @@ secrets::_ensure() {
   local name=$1; shift
   local f="${SECRETS_DIR}/${name}"
   if [ -s "$f" ]; then return 0; fi
-  ( umask 077; "$@" > "${f}.tmp" )
-  chmod 0600 "${f}.tmp"
-  mv -f "${f}.tmp" "$f"
+  local v; v=$("$@") && [ -n "$v" ] || die "could not make ${name}"
+  settings::put "$f" "$v" || die "${name} is not saved"
 }
 
 # secrets::_ensure_literal <NAME> <value> — write a fixed value once.
@@ -30,9 +29,7 @@ secrets::_ensure_literal() {
   local name=$1 val=$2
   local f="${SECRETS_DIR}/${name}"
   [ -s "$f" ] && return 0
-  ( umask 077; printf '%s' "$val" > "${f}.tmp" )
-  chmod 0600 "${f}.tmp"
-  mv -f "${f}.tmp" "$f"
+  settings::put "$f" "$val" || die "${name} is not saved"
 }
 
 secrets::mint() {
@@ -45,7 +42,9 @@ secrets::mint() {
   for mode in ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH; do
     case "${!mode:-}" in
       '') ;;
-      observe|warn|enforce) ( umask 077; printf '%s' "${!mode}" > "${SECRETS_DIR}/${mode}" ) ;;
+      enforce) # the last step of the run, when every service is of this version
+        [ "$(render::_opt "$mode" observe)" = enforce ] || ELCHI_ENFORCE_LATER+="${ELCHI_ENFORCE_LATER:+ }${mode}" ;;
+      observe|warn) settings::put "${SECRETS_DIR}/${mode}" "${!mode}" || die "${mode} is not saved" ;;
       *) die "${mode} is '${!mode}': use observe, warn or enforce" ;;
     esac
   done

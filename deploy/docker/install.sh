@@ -49,6 +49,8 @@ export ELCHI_ETC GEN_DIR CONFIG_DIR SECRETS_DIR TLS_DIR ELCHI_DASHBOARDS_DIR
 . "${ELCHI_DOCKER_DIR}/lib/stackgen.sh"
 # shellcheck source=lib/settings.sh
 . "${ELCHI_DOCKER_DIR}/lib/settings.sh"
+# shellcheck source=lib/installed.sh
+. "${ELCHI_DOCKER_DIR}/lib/installed.sh"
 # What a run without the flag keeps from the one before (lib/settings.sh). The
 # modes of --service-auth & co. and the credentials have files of their own.
 SETTINGS_KEPT="ELCHI_NODES ELCHI_MAIN_ADDRESS ELCHI_PORT ELCHI_TLS_ENABLED ELCHI_TLS_SAN ELCHI_IMAGE_REPO
@@ -63,6 +65,11 @@ SETTINGS_KEPT="ELCHI_NODES ELCHI_MAIN_ADDRESS ELCHI_PORT ELCHI_TLS_ENABLED ELCHI
   ELCHI_CORS_ALLOWED_ORIGINS ELCHI_JWT_ACCESS_TOKEN_DURATION ELCHI_JWT_REFRESH_TOKEN_DURATION
   ELCHI_ENABLE_DEMO ELCHI_LOG_LEVEL ELCHI_LOG_FORMAT ELCHI_UI_PORT ELCHI_UI_API_URL"
 SETTINGS_KEPT=$(printf '%s ' $SETTINGS_KEPT) # one line: settings.sh looks a name up between spaces
+SETTINGS_NO_FLAG="ELCHI_TLS_ENABLED ELCHI_VM_RETENTION ELCHI_COLLECTOR_RETENTION_DAYS ELCHI_CLICKHOUSE_DATABASE ELCHI_CLICKHOUSE_TABLE
+  ELCHI_GSLB_ADMIN_EMAIL ELCHI_GSLB_TLS_SKIP_VERIFY ELCHI_GSLB_TTL ELCHI_GSLB_SYNC_INTERVAL ELCHI_GSLB_TIMEOUT ELCHI_GSLB_PUBLISH
+  ELCHI_CORS_ALLOWED_ORIGINS ELCHI_JWT_ACCESS_TOKEN_DURATION ELCHI_JWT_REFRESH_TOKEN_DURATION ELCHI_LOG_FORMAT ELCHI_UI_API_URL"
+SETTINGS_NO_FLAG=$(printf '%s ' $SETTINGS_NO_FLAG)
+SETTINGS_TLS_BY_PORT=1 # TLS follows --port when nobody chose
 
 STACK_NAME=${ELCHI_STACK_NAME:-elchi}
 OFFLINE_BUNDLE=""
@@ -78,7 +85,8 @@ Required (the first time):
   --main-address=<dns|ip>     Public address (TLS SAN + UI API_URL).
 
 A re-run and an upgrade keep every setting they do not repeat
-(<etc-dir>/secrets/settings.env, root only). A flag given empty (--tls-san=)
+(<etc-dir>/secrets/settings.env, root only; without that file they are read from
+the installation, and what cannot be read is asked for). A flag given empty (--tls-san=)
 goes back to the default; --gslb, --collector, --tune-host, --ssh, --no-demo and
 --no-gslb-publish undo their opposites. Versions are not kept: without a
 --*-version flag this installer's own (versions.env) are installed.
@@ -109,7 +117,8 @@ TLS:
 Who may talk to the backend (kept for the next runs):
   --service-auth=, --agent-auth=, --proxy-auth=observe|warn|enforce
                               observe (default) only counts who does not
-                              identify itself; the UI shows them.
+                              identify itself; the UI shows them. enforce is set
+                              last, once every service runs this version.
   --rotate-jwt                New JWT secret: re-encrypts what the old one
                               seals, then rolls the backend. The old one is
                               accepted between the services until, with every
@@ -123,7 +132,12 @@ Features / external services:
   --no-tune-host              Don't apply kernel sysctl tuning to the host(s)
                               (default: tune). Use on a shared / externally-
                               managed Docker host.
-  --mongo=local|external      (default: local) ; --mongo-uri=<uri> for external.
+  --mongo=local|external      (default: local) ; --mongo-uri=<uri> for external,
+                              or --mongo-hosts= -username= -password= -database=
+                              -replicaset= -scheme= -port= -tls= -auth-source=
+                              -auth-mechanism= -timeout-ms= (each comes before
+                              the same part of the address). A new address takes
+                              nothing of the one before.
   --clickhouse=local|external ; --clickhouse-uri=<uri> for external.
   --vm=local|external         ; --vm-endpoint=<url|host:port> for external.
   --grafana-user=<u> --grafana-password=<p>
@@ -217,6 +231,12 @@ for arg in "$@"; do
     --mongo-password=*)    export ELCHI_MONGO_PASSWORD=${arg#*=} ;;
     --mongo-database=*)    export ELCHI_MONGO_DATABASE=${arg#*=} ;;
     --mongo-replicaset=*)  export ELCHI_MONGO_REPLICASET=${arg#*=} ;;
+    --mongo-scheme=*)      export ELCHI_MONGO_SCHEME=${arg#*=} ;;
+    --mongo-port=*)        export ELCHI_MONGO_PORT=${arg#*=} ;;
+    --mongo-tls=*)         export ELCHI_MONGO_TLS_ENABLED=${arg#*=} ;;
+    --mongo-auth-source=*) export ELCHI_MONGO_AUTH_SOURCE=${arg#*=} ;;
+    --mongo-auth-mechanism=*) export ELCHI_MONGO_AUTH_MECHANISM=${arg#*=} ;;
+    --mongo-timeout-ms=*)  export ELCHI_MONGO_TIMEOUT_MS=${arg#*=} ;;
     --clickhouse=*)        export ELCHI_CLICKHOUSE_MODE=${arg#*=} ;;
     --clickhouse-uri=*)    export ELCHI_CLICKHOUSE_URI=${arg#*=} ;;
     --vm=*)                export ELCHI_VM_MODE=${arg#*=} ;;
@@ -247,10 +267,9 @@ done
 
 # ----- settings of the last run, for what this one does not say ------------
 SETTINGS_FILE="${SECRETS_DIR}/settings.env"
-if [ -d "$CONFIG_DIR" ] && [ -x "$SECRETS_DIR" ] && [ ! -e "$SETTINGS_FILE" ]; then
-  log::warn "the last run was of an installer that kept no settings: give every flag of the installation once more, a missing one falls back to its default"
-fi
-settings::load "$SETTINGS_FILE" "$@"
+installed::read || true
+settings::load "$SETTINGS_FILE" || exit 1
+settings::mongo || exit 1
 
 # ----- defaults (fall back to versions.env) --------------------------------
 export ELCHI_BACKEND_VARIANTS=${ELCHI_BACKEND_VARIANTS:-$ELCHI_DEFAULT_BACKEND_VARIANTS}
@@ -295,6 +314,7 @@ fi
 [ "$ELCHI_TLS_MODE" = "provided" ] || [ "$ELCHI_TLS_MODE" = "self-signed" ] || die "--tls must be self-signed or provided"
 
 [ -n "${ELCHI_MAIN_ADDRESS:-}" ] || { usage; echo; die "--main-address is required"; }
+settings::changes || exit 1
 
 # ----- preflight -----------------------------------------------------------
 preflight() {
@@ -412,7 +432,7 @@ orchestrate_swarm() {
       log::err "cannot SSH to ${node} as ${ELCHI_SSH_USER:-root}."
       log::err "  pass --ssh-key=<path> / --ssh-password=<pwd> / --ssh-user=<user>, or"
       log::err "  join it manually and re-run with --no-ssh:"
-      log::err "    docker swarm join --token ${tok} ${mgr}"
+      log::err "    docker swarm join --token <docker swarm join-token -q worker, on this node> ${mgr}"
       die "SSH to ${node} failed"
     fi
     log::node "$node" "ensuring Docker Engine"
@@ -462,13 +482,12 @@ resolve_nodes() {
   done < <(csv_split "$ELCHI_NODES")
 
   if [ "${#missing[@]}" -gt 0 ]; then
-    local tok mgr
-    tok=$(docker swarm join-token -q worker 2>/dev/null)
+    local mgr
     mgr=$(docker node inspect self --format '{{with .ManagerStatus}}{{.Addr}}{{end}}' 2>/dev/null)
     log::err "these --nodes are NOT part of the Swarm yet: ${missing[*]}"
     log::err "Docker can't auto-join remote machines (no SSH). On EACH missing node, run:"
     log::err ""
-    log::err "    docker swarm join --token ${tok:-<worker-token>} ${mgr:-<manager-ip:2377>}"
+    log::err "    docker swarm join --token <docker swarm join-token -q worker, on this node> ${mgr:-<manager-ip:2377>}"
     log::err ""
     log::err "Also open the Swarm ports between nodes: 2377/tcp, 7946/tcp+udp, 4789/udp."
     log::err "Then re-run this installer (it is idempotent)."
@@ -628,6 +647,8 @@ tls_covers() {
 # rotate_jwt — before the render. What the secret seals (the licence, ACME
 # credentials, HA keys, the proxies' keys) is re-encrypted first; only when that
 # went through does the secret change. The secrets travel in the environment.
+# The new one is on the disk before anything is sealed with it, and an attempt
+# after a failed one takes the same: what is already re-encrypted stays readable.
 rotate_jwt() {
   local prev="${SECRETS_DIR}/ELCHI_JWT_SECRET_PREVIOUS" cur="${SECRETS_DIR}/ELCHI_JWT_SECRET" new rc=0 v
   case "${ELCHI_ROTATE_JWT:-}" in
@@ -640,7 +661,9 @@ rotate_jwt() {
   [ -s "$cur" ] || die "there is no JWT secret to rotate"
   v=$(csv_split "$ELCHI_BACKEND_VARIANTS" | head -n1)
   [ -f "${CONFIG_DIR}/config-prod-${v}.yaml" ] || die "there is no ${CONFIG_DIR}/config-prod-${v}.yaml: rotate without changing the version"
-  new=$(rand_hex 32)
+  local next="${cur}.next"
+  [ -s "$next" ] || settings::put "$next" "$(rand_hex 32)" || die "the secret was NOT rotated"
+  new=$(cat "$next")
   log::step "Re-encrypting what the JWT secret seals"
   ELCHI_REENCRYPT_OLD_SECRET=$(cat "$cur") ELCHI_REENCRYPT_NEW_SECRET=$new \
     docker run --rm --network "${STACK_NAME}_elchi-net" -e ELCHI_REENCRYPT_OLD_SECRET -e ELCHI_REENCRYPT_NEW_SECRET \
@@ -651,8 +674,8 @@ rotate_jwt() {
     2) log::warn "some values open with neither secret (listed above); they were unreadable before and stay as they are" ;;
     *) die "re-encryption failed (exit ${rc}); the secret was NOT rotated" ;;
   esac
-  ( umask 077; cat "$cur" > "${prev}.tmp"; printf '%s' "$new" > "${cur}.tmp" )
-  mv -f "${prev}.tmp" "$prev"; mv -f "${cur}.tmp" "$cur"
+  { settings::put "$prev" "$(cat "$cur")" && mv -f "$next" "$cur"; } \
+    || die "the stores are re-encrypted, but the new secret is not in place: make room on the disk, remove ${prev}, run --rotate-jwt again"
   log::ok "JWT secret rotated; when every service is up again: --rotate-jwt-finish"
 }
 
@@ -677,8 +700,8 @@ clickhouse_ha_init() {
   # too early is what produced the "Keeper quorum forming?" warning loop.
   local up=0 a
   for a in $(seq 1 30); do
-    if docker run --rm --network "$net" "$img" clickhouse-client \
-         --host elchi-clickhouse-1 --user elchi --password "$pwd" \
+    if CLICKHOUSE_PASSWORD=$pwd docker run --rm --network "$net" -e CLICKHOUSE_PASSWORD "$img" clickhouse-client \
+         --host elchi-clickhouse-1 --user elchi \
          --query "SELECT count() FROM system.clusters WHERE cluster='elchi_cluster'" 2>/dev/null \
          | grep -qx "$ELCHI_STORAGE_REPLICAS"; then up=1; break; fi
     [ "$a" = 1 ] && log::info "waiting for the ClickHouse Keeper cluster to converge (workers may still be pulling)…"
@@ -694,8 +717,8 @@ clickhouse_ha_init() {
   for ((i=1;i<=ELCHI_STORAGE_REPLICAS;i++)); do
     local ok=0
     for a in 1 2 3 4 5 6 7 8; do
-      if docker run --rm --network "$net" "$img" clickhouse-client \
-           --host "elchi-clickhouse-${i}" --user elchi --password "$pwd" \
+      if CLICKHOUSE_PASSWORD=$pwd docker run --rm --network "$net" -e CLICKHOUSE_PASSWORD "$img" clickhouse-client \
+           --host "elchi-clickhouse-${i}" --user elchi \
            --query "CREATE DATABASE IF NOT EXISTS \`${db}\` ENGINE = Replicated('/clickhouse/databases/${db}', '{shard}', '{replica}')" \
            >/dev/null 2>&1; then ok=1; break; fi
       sleep 6
@@ -755,6 +778,63 @@ metrics_close() {
   health_wait
 }
 
+# ----- --service-auth= & co. = enforce ---------------------------------------
+# enforce_ask — who will be refused, before the stack is changed.
+enforce_ask() {
+  local mode what='' img v n
+  for mode in ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH; do
+    [ "${!mode:-}" = enforce ] && [ "$(render::_opt "$mode" observe)" != enforce ] || continue
+    case "$mode" in
+      ELCHI_SERVICE_AUTH) what+=$'\n'"  services: every controller and control plane has to run a version that signs its calls (checked before it is set)" ;;
+      ELCHI_AGENT_AUTH)   what+=$'\n'"  agents: every elchi-client has to be updated and connected once since; the others are cut off" ;;
+      ELCHI_XDS_AUTH)     what+=$'\n'"  proxies: every Envoy has to be deployed again since the update (its bootstrap identifies it); the others get no configuration" ;;
+    esac
+  done
+  [ -n "$what" ] || return 0
+  log::warn "enforce refuses whoever does not identify itself, in every project. The UI shows how many are not ready. It needs:${what}"
+  confirm "Is that so?" || die "aborted; the stack is as it was"
+  while IFS= read -r v; do
+    img=$(stackgen::_backend_image "$v")
+    v=$(docker create "$img") || die "cannot look into ${img}: enforce is not set, the stack is as it was"
+    n=$(docker export "$v" | grep -ac ELCHI_XDS_AUTH || true); docker rm "$v" >/dev/null 2>&1 || true
+    [ "${n:-0}" -gt 0 ] || die "${img} is from before these modes and would be refused: enforce is not set, the stack is as it was"
+  done < <(csv_split "$ELCHI_BACKEND_VARIANTS")
+}
+
+# backends_current — is every backend task that is up one of this run's images?
+# What cannot be read is not.
+backends_current() {
+  local services tasks img state want
+  services=$(docker service ls --format '{{.Name}}') || return 1
+  services=$(grep -E "^${STACK_NAME}_elchi-(registry|controller-node[0-9]+|cp-.*-node[0-9]+)\$" <<<"$services") || return 1
+  # shellcheck disable=SC2086 # one word per service
+  tasks=$(docker service ps --no-trunc --filter desired-state=running --format '{{.Image}} {{.CurrentState}}' $services) || return 1
+  [ -n "$tasks" ] || return 1
+  want=$(while IFS= read -r img; do stackgen::_backend_image "$img"; echo; done < <(csv_split "$ELCHI_BACKEND_VARIANTS"))
+  while read -r img state; do
+    grep -qxF -- "${img%%@*}" <<<"$want" && [ "${state%% *}" = Running ] || return 1
+  done <<<"$tasks"
+}
+
+# enforce_last — the last step: a service of the version before would be
+# refused by the first new one, so the mode waits until all of them are new.
+enforce_last() {
+  [ -n "${ELCHI_ENFORCE_LATER:-}" ] || return 0
+  local mode
+  if [ "$HEALTH_OK" != 1 ] || ! backends_current; then
+    die "the stack is deployed, but not every backend service is seen running this version: ${ELCHI_ENFORCE_LATER} is NOT set to enforce and stays as it was. Give the flag again when they are up"
+  fi
+  log::step "Setting enforce: ${ELCHI_ENFORCE_LATER}"
+  for mode in $ELCHI_ENFORCE_LATER; do settings::put "${SECRETS_DIR}/${mode}" enforce || die "${mode} is not saved"; done
+  render::all
+  stackgen::generate
+  etc_harden
+  verify_bind_sources
+  distribute_etc
+  deploy
+  health_wait
+}
+
 # ----- deploy --------------------------------------------------------------
 deploy() {
   log::step "Deploying stack '${STACK_NAME}'"
@@ -769,7 +849,9 @@ deploy() {
 }
 
 # ----- health wait + summary ----------------------------------------------
+HEALTH_OK=0 # did the last wait see every service up?
 health_wait() {
+  HEALTH_OK=0
   log::step "Waiting for services to converge"
   # First-time multi-node deploys pull every image on every node — that can
   # take several minutes. Default 10 min; the loop prints live progress so the
@@ -791,6 +873,7 @@ health_wait() {
     if [ -z "$pending" ] && [ "$total" -gt 0 ]; then
       log::ok "all ${total} services converged"
       docker stack services "$STACK_NAME" 2>/dev/null || true
+      HEALTH_OK=1
       return 0
     fi
     # Print on change, or at least every 20s (heartbeat) so it's clearly alive.
@@ -862,7 +945,11 @@ etc_harden() {
   find "$ELCHI_DASHBOARDS_DIR" -type f -exec chmod 0644 {} + 2>/dev/null || true
   if [ -d "$SECRETS_DIR" ]; then
     chmod 0700 "$SECRETS_DIR" 2>/dev/null || true
-    find "$SECRETS_DIR" -type f -exec chmod 0644 {} + 2>/dev/null || true
+    # Only what a container mounts; the settings and the other secrets are
+    # read by this installer alone.
+    find "$SECRETS_DIR" -type f -exec chmod 0600 {} + 2>/dev/null || true
+    local f
+    while IFS= read -r f; do chmod 0644 "$f"; done < <(stackgen::mounted "$SECRETS_DIR" || true)
   fi
   if [ -d "$TLS_DIR" ]; then
     chmod 0700 "$TLS_DIR" 2>/dev/null || true
@@ -990,18 +1077,22 @@ TUNE
 # ----- multi-node: push the editable /etc/elchi tree to every other node ----
 # Swarm no longer distributes these files for us (they are bind-mounts now), so
 # each node that can run a task needs them on local disk. Copy the whole tree to
-# every non-M1 node before deploy (re-copied each run so edits/re-renders land).
+# every non-M1 node before deploy (re-copied each run so edits/re-renders land),
+# but of the secrets only those a container mounts.
 distribute_etc() {
   [ -n "${ELCHI_NODES:-}" ] || return 0
   local -a nodes; mapfile -t nodes < <(csv_split "$ELCHI_NODES")
   [ "${#nodes[@]}" -gt 1 ] || return 0
+  local f; local -a keep=()
+  while IFS= read -r f; do keep+=("--exclude=./${f#"${ELCHI_ETC}/"}"); done < <(
+    find "$SECRETS_DIR" -type f | grep -vxFf <(stackgen::mounted "$SECRETS_DIR"; echo /) || true)
   # With --no-ssh the installer can't reach the workers, so it can't push the
   # bind-mount tree. Warn loudly — the operator MUST place it on every node, or
   # those nodes' tasks will start against empty (Docker-auto-created) dirs.
   if [ "${ELCHI_NO_SSH:-0}" = "1" ]; then
     log::warn "--no-ssh: NOT distributing ${ELCHI_ETC} to the other nodes."
     log::warn "  Bind-mounts need these files on EVERY node. Copy them yourself, e.g.:"
-    log::warn "    tar -C ${ELCHI_ETC} -cf - . | ssh root@<node> 'mkdir -p ${ELCHI_ETC} && tar -C ${ELCHI_ETC} -xpf -'"
+    log::warn "    tar -C ${ELCHI_ETC} ${keep[*]} -cf - . | ssh root@<node> 'mkdir -p ${ELCHI_ETC} && tar -C ${ELCHI_ETC} -xpf -'"
     return 0
   fi
   ssh::configure
@@ -1011,7 +1102,7 @@ distribute_etc() {
     node=${nodes[$i]}
     ssh::is_local "$node" && continue
     log::node "$node" "syncing ${ELCHI_ETC}"
-    ssh::copy_tree "$node" "$ELCHI_ETC" "$ELCHI_ETC" \
+    ssh::copy_tree "$node" "$ELCHI_ETC" "$ELCHI_ETC" ${keep[@]+"${keep[@]}"} \
       || die "failed to copy ${ELCHI_ETC} to ${node}"
   done
   log::ok "config tree distributed to all nodes"
@@ -1036,9 +1127,10 @@ verify_bind_sources() {
 # ----- main ----------------------------------------------------------------
 main() {
   # Dry-run is a pure render: no docker daemon, no swarm init, no deploy. Keep
-  # everything under GEN_DIR so it needs no root and doesn't touch /etc/elchi.
+  # everything under dry-run/ so it needs no root and doesn't touch /etc/elchi.
   if [ "$ELCHI_DRY_RUN" = "1" ]; then
     require_cmd openssl
+    GEN_DIR="${ELCHI_STATE_DIR}/dry-run"; export GEN_DIR # gen/ is the running stack's
     ELCHI_ETC="${GEN_DIR}"; CONFIG_DIR="${GEN_DIR}/config"; SECRETS_DIR="${GEN_DIR}/secrets"
     export ELCHI_CA_DIR="${GEN_DIR}/ca"
     TLS_DIR="${GEN_DIR}/tls"; ELCHI_DASHBOARDS_DIR="${GEN_DIR}/grafana-dashboards"
@@ -1048,8 +1140,8 @@ main() {
     secrets::mint
     tls_setup
     render::all
-    etc_harden
     stackgen::generate
+    etc_harden
     verify_bind_sources
     log::ok "dry-run complete — inspect rendered config + stack at ${GEN_DIR}"
     find "$GEN_DIR" -type f | sort | sed 's/^/    /'
@@ -1061,6 +1153,7 @@ main() {
   resolve_nodes
   tune_host
   load_offline
+  enforce_ask
   etc_prepare
   settings::save "$SETTINGS_FILE" || die "the settings could not be written to ${SETTINGS_FILE}"
   copy_assets
@@ -1077,6 +1170,7 @@ main() {
   clickhouse_ha_init
   health_wait
   metrics_close
+  enforce_last
   summary
 }
 

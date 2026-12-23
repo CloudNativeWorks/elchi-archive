@@ -85,28 +85,27 @@ backend::render_per_version_configs() {
 # variant's config-prod.yaml, which the backend reads, and common.env. Every
 # other line stays as the installer rendered it.
 backend::sync_from_secrets() {
-  local f key value sep quote
+  local f key value sep quote text
   for f in "${ELCHI_ETC}"/*/config-prod.yaml "${ELCHI_ETC}"/*/common.env; do
     [ -f "$f" ] || continue
-    ( umask 077; cp "$f" "${f}.tmp" )
+    text=$(cat "$f") && [ -n "$text" ] || die "${f} cannot be read"
     for key in ELCHI_JWT_SECRET ELCHI_JWT_SECRET_PREVIOUS ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH; do
       value=$(secrets::value "$key" || true)
       case "$f" in *.yaml) sep=': ' quote='"' ;; *) sep='=' quote='' ;; esac
       # The secret itself is never emptied: without one there is nothing to run.
-      if [ "$key" = ELCHI_JWT_SECRET ] && [ -z "$value" ]; then rm -f "${f}.tmp"; die "ELCHI_JWT_SECRET is not in ${ELCHI_ETC}/secrets.env"; fi
+      if [ "$key" = ELCHI_JWT_SECRET ] && [ -z "$value" ]; then die "ELCHI_JWT_SECRET is not in ${ELCHI_ETC}/secrets.env"; fi
       # A file rendered by an older installer has no such line yet.
-      if ! grep -q "^${key}${sep}" "${f}.tmp"; then
+      if ! grep -q "^${key}${sep}" <<<"$text"; then
         case "$f" in *.yaml) [ -n "$value" ] || continue ;; *) continue ;; esac
-        printf '%s%s\n' "$key" "$sep" >> "${f}.tmp"
+        text+=$'\n'"${key}${sep}"
       fi
       # Through the environment, not awk's arguments: those are in the process list.
-      K="${key}${sep}" V="${quote}${value}${quote}" awk '
+      text=$(K="${key}${sep}" V="${quote}${value}${quote}" awk '
         index($0, ENVIRON["K"]) == 1 { print ENVIRON["K"] ENVIRON["V"]; next } { print }
-      ' "${f}.tmp" > "${f}.tmp2"
-      cat "${f}.tmp2" > "${f}.tmp"
+      ' <<<"$text")
     done
-    install -m 0640 -o root -g "$ELCHI_GROUP" "${f}.tmp" "$f"
-    rm -f "${f}.tmp" "${f}.tmp2"
+    settings::put "$f" "${text}"$'\n' || die "the backend's configuration is as it was"
+    chown "root:${ELCHI_GROUP}" "$f"; chmod 0640 "$f"
   done
 }
 
@@ -417,8 +416,8 @@ REGISTRY_TLS_ENABLED: false
 
 # Mongo
 MONGODB_HOSTS: "${mongo_hosts}"
-MONGODB_USERNAME: "${mongo_user}"
-MONGODB_PASSWORD: "${mongo_pwd}"
+MONGODB_USERNAME: "$(settings::yq "$mongo_user")"
+MONGODB_PASSWORD: "$(settings::yq "$mongo_pwd")"
 MONGODB_DATABASE: "${ELCHI_MONGO_DATABASE:-elchi}"
 MONGODB_SCHEME: "${ELCHI_MONGO_SCHEME:-mongodb}"
 MONGODB_PORT: "${ELCHI_MONGO_PORT:-27017}"
@@ -434,7 +433,7 @@ VICTORIAMETRICS_URL: "${vm_url}"
 
 # ClickHouse — read-only access to the elchi-collector event tables.
 # An empty CLICKHOUSE_URI disables the inventory_detail endpoints (503).
-CLICKHOUSE_URI: "${clickhouse_uri}"
+CLICKHOUSE_URI: "$(settings::yq "$clickhouse_uri")"
 CLICKHOUSE_DATABASE: "${ELCHI_CLICKHOUSE_DATABASE:-elchi}"
 CLICKHOUSE_TABLE: "${ELCHI_CLICKHOUSE_TABLE:-api_events_raw}"
 CLICKHOUSE_ROLLUP_1M: "api_events_1m"
@@ -500,6 +499,100 @@ CA_PROVIDERS:
 EOF
   install -m 0640 -o root -g "$ELCHI_GROUP" "${out}.tmp" "$out"
   rm -f "${out}.tmp"
+}
+
+# ----- every node's backend ------------------------------------------------
+# backend::ship_config — bring secrets.env to every node, write its values into
+# the backend's configuration there and restart the backend, one node after the
+# other. The files are not rendered anew: the options of the install are not
+# known to every caller, and a render without them would empty the address and
+# the database. Needs ssh to be set up.
+backend::ship_config() {
+  local host root=${ELCHI_INSTALLER_ROOT:-/opt/elchi-installer}
+  while IFS= read -r host <&3; do
+    [ -z "$host" ] && continue
+    if ssh::is_local "$host"; then
+      backend::sync_from_secrets
+      systemctl restart 'elchi-registry.service' 'elchi-controller.service' 'elchi-control-plane-*@*.service' 2>/dev/null || true
+      continue
+    fi
+    # ssh::scp streams via `sudo install /dev/stdin` straight to the final
+    # destination — no /tmp staging, and no secret on a command line.
+    ssh::scp /etc/elchi/secrets.env "$host" /etc/elchi/secrets.env
+    # Explicit `bash -c`: ssh::run_sudo's contract is ARGV. A node without a
+    # registry has no such unit.
+    ssh::run_sudo "$host" bash -c "set -e
+chown root:root /etc/elchi/secrets.env
+chmod 0600 /etc/elchi/secrets.env
+. ${root}/lib/common.sh
+. ${root}/lib/secrets.sh
+. ${root}/lib/backend.sh
+backend::sync_from_secrets
+systemctl try-restart elchi-registry.service || true
+systemctl restart elchi-controller.service \"elchi-control-plane-*@*.service\""
+  done 3< /etc/elchi/nodes.list
+}
+
+# backend::node_current — on the node itself: does every backend service run,
+# from the binary that is installed (not from the one before it, still in
+# memory), and does that binary know ELCHI_XDS_AUTH, that is, identify itself?
+# Says what does not. What cannot be read is not.
+backend::node_current() {
+  local units unit pid exe bad=0 cp=0
+  units=$(systemctl list-units --all --plain --no-legend 'elchi-registry.service' 'elchi-controller.service' 'elchi-control-plane-*@*.service' | awk '{print $1}') || units=''
+  for unit in $units; do
+    [[ "$unit" != elchi-control-plane-* ]] || cp=1
+    pid=$(systemctl show -p MainPID --value "$unit" 2>/dev/null) || pid=0
+    exe=''
+    if systemctl is-active --quiet "$unit" && [ "${pid:-0}" -gt 0 ]; then exe=$(readlink "${ELCHI_PROC:-/proc}/${pid}/exe") || exe=''; fi
+    if [ -z "$exe" ]; then log::err "${unit} does not run"; bad=1
+    elif [ ! -f "$exe" ]; then log::err "${unit} still runs the version before"; bad=1
+    elif ! grep -aq ELCHI_XDS_AUTH "$exe"; then log::err "${unit} runs a version from before these modes (${exe##*/})"; bad=1; fi
+  done
+  case " $(printf '%s ' $units)" in *" elchi-controller.service "*) ;; *) cp=0 ;; esac
+  [ "$cp" = 1 ] || { log::err "no controller or control plane is seen"; bad=1; }
+  return "$bad"
+}
+
+# backend::nodes_current — backend::node_current on every node.
+backend::nodes_current() {
+  local host bad=0 root=${ELCHI_INSTALLER_ROOT:-/opt/elchi-installer}
+  while IFS= read -r host <&3; do
+    [ -z "$host" ] && continue
+    if ssh::is_local "$host"; then backend::node_current
+    else ssh::run_sudo "$host" bash -c ". ${root}/lib/common.sh; . ${root}/lib/backend.sh; backend::node_current"; fi \
+      || { log::err "${host}: not ready for enforce"; bad=1; }
+  done 3< /etc/elchi/nodes.list
+  return "$bad"
+}
+
+# backend::enforce_ask — who will be refused, before anything is changed.
+backend::enforce_ask() {
+  local var what=''
+  for var in ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH; do
+    [ "${!var:-}" = enforce ] && [ "$(secrets::value "$var" || true)" != enforce ] || continue
+    case "$var" in
+      ELCHI_SERVICE_AUTH) what+=$'\n'"  services: every controller and control plane has to run a version that signs its calls (checked before it is set)" ;;
+      ELCHI_AGENT_AUTH)   what+=$'\n'"  agents: every elchi-client has to be updated and connected once since; the others are cut off" ;;
+      ELCHI_XDS_AUTH)     what+=$'\n'"  proxies: every Envoy has to be deployed again since the update (its bootstrap identifies it); the others get no configuration" ;;
+    esac
+  done
+  [ -n "$what" ] || return 0
+  log::warn "enforce refuses whoever does not identify itself, in every project. The UI shows how many are not ready. It needs:${what}"
+  confirm "Is that so?" || die "aborted; the installation is as it was"
+}
+
+# backend::enforce_last — the last step of a run: a node of the version before
+# would be refused by the first new one, so the mode waits for all of them.
+backend::enforce_last() {
+  [ -n "${ELCHI_ENFORCE_LATER:-}" ] || return 0
+  local var
+  log::step "Setting enforce: ${ELCHI_ENFORCE_LATER}"
+  backend::nodes_current \
+    || die "the installation is complete, but ${ELCHI_ENFORCE_LATER} is NOT set to enforce and stays as it was: not every node runs this version (named above). Give the flag again when they do"
+  for var in $ELCHI_ENFORCE_LATER; do secrets::set "$var" enforce; done
+  backend::ship_config
+  log::ok "${ELCHI_ENFORCE_LATER}=enforce on every node"
 }
 
 # ----- back-compat aliases (some call sites still call the older names) ---

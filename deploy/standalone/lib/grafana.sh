@@ -368,7 +368,7 @@ grafana::_reset_admin_password() {
   # /usr/share/grafana. Use its own helper to find it, falling back.
   local homepath=/usr/share/grafana
   GF_PATHS_CONFIG="$GRAFANA_INI" GF_PATHS_PROVISIONING="$GRAFANA_PROVISIONING" \
-    grafana-cli --homepath "$homepath" admin reset-admin-password "$pwd" >/dev/null 2>&1 || \
+    grafana-cli --homepath "$homepath" admin reset-admin-password --password-from-stdin <<<"$pwd" >/dev/null 2>&1 || \
     log::warn "grafana-cli admin reset-admin-password failed (rerun manually if needed)"
   # Also rename the admin user if --grafana-user was changed.
   if [ "$user" != "admin" ]; then
@@ -387,17 +387,7 @@ grafana::rotate_admin_password() {
   local secrets_file="${ELCHI_ETC}/secrets.env"
   [ -f "$secrets_file" ] || die "secrets.env missing — cluster not installed?"
 
-  # Persist new password to secrets.env. Use a temp+mv to keep mode/ownership.
-  local tmp
-  tmp=$(mktemp)
-  if grep -qE '^ELCHI_GRAFANA_PASSWORD=' "$secrets_file"; then
-    sed "s|^ELCHI_GRAFANA_PASSWORD=.*|ELCHI_GRAFANA_PASSWORD=${new_pwd}|" "$secrets_file" > "$tmp"
-  else
-    cp "$secrets_file" "$tmp"
-    printf 'ELCHI_GRAFANA_PASSWORD=%s\n' "$new_pwd" >> "$tmp"
-  fi
-  install -m 0640 -o root -g "$ELCHI_GROUP" "$tmp" "$secrets_file"
-  rm -f "$tmp"
+  secrets::set ELCHI_GRAFANA_PASSWORD "$new_pwd"
 
   # Re-render grafana.ini so the file matches the new secret. This is
   # cosmetic for re-runs (Grafana ignores admin_password after first DB

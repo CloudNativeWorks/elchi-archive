@@ -194,8 +194,8 @@ bundle::_write_manifest() {
 bundle::encrypt() {
   local in=$1 out=$2 key=$3
   [ -f "$in" ] || die "plaintext bundle not found: $in"
-  openssl enc -aes-256-cbc -pbkdf2 -iter 600000 \
-    -salt -in "$in" -out "$out" -pass "pass:${key}" 2>/dev/null \
+  ELCHI_PASS=$key openssl enc -aes-256-cbc -pbkdf2 -iter 600000 \
+    -salt -in "$in" -out "$out" -pass env:ELCHI_PASS 2>/dev/null \
     || die "openssl encryption failed"
   chmod 0600 "$out"
 }
@@ -204,8 +204,8 @@ bundle::encrypt() {
 bundle::decrypt() {
   local in=$1 out=$2 key=$3
   [ -f "$in" ] || die "encrypted bundle not found: $in"
-  openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 \
-    -in "$in" -out "$out" -pass "pass:${key}" 2>/dev/null \
+  ELCHI_PASS=$key openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 \
+    -in "$in" -out "$out" -pass env:ELCHI_PASS 2>/dev/null \
     || die "openssl decryption failed (wrong key or corrupt bundle?)"
   chmod 0600 "$out"
 }

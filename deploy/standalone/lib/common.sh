@@ -166,22 +166,32 @@ invocation::record() {
 EOF
     chmod 0600 "$f"
   fi
-  local ts line='' a
+  local ts
   ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  printf '%s  %s%s\n' "$ts" "$label" "$(invocation::masked "$@")" >> "$f"
+  chmod 0600 "$f" 2>/dev/null || true
+}
+
+# invocation::masked <args...> — for a log: quoted, without the credentials.
+invocation::masked() {
+  local a
   for a in "$@"; do
     case "$a" in
       # --*endpoint*: URLs can carry basic-auth userinfo
       # (http://user:pass@host) — redact conservatively; the effective
       # endpoint is recoverable from topology.full.yaml anyway.
       --*password*=*|--*secret*=*|--*token*=*|--bundle-key=*|--*uri=*|--*endpoint*=*)
-        line+=" ${a%%=*}=<redacted>" ;;
-      *)
-        line+=" $(printf '%q' "$a")" ;;
+        printf ' %s=<redacted>' "${a%%=*}" ;;
+      *) printf ' %q' "$a" ;;
     esac
   done
-  printf '%s  %s%s\n' "$ts" "$label" "$line" >> "$f"
-  chmod 0600 "$f" 2>/dev/null || true
 }
+
+# In front of a script for mongosh (or the older mongo), with the two variables
+# in its environment: a password given as an argument is in the process list.
+MONGOSH_ENV='const e = n => typeof process === "object" ? process.env[n] : _getEnv(n);'
+MONGOSH_LOGIN="{ ${MONGOSH_ENV} db.getSiblingDB('admin').auth(e('ELCHI_MONGOSH_USER'), e('ELCHI_MONGOSH_PWD')); }
+"
 
 # mongo_runtime_owner — echo "user:group" the mongod process runs as.
 # The Debian mongodb-org package creates the `mongodb` user+group; the

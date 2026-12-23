@@ -143,7 +143,7 @@ ssh::is_local() {
 # is configured. Calling code never sees this distinction.
 ssh::_wrap() {
   if [ -n "$ELCHI_SSH_PASSWORD" ]; then
-    sshpass -p "$ELCHI_SSH_PASSWORD" "$@"
+    SSHPASS=$ELCHI_SSH_PASSWORD sshpass -e "$@"
   else
     "$@"
   fi
@@ -436,7 +436,7 @@ echo "OK: $ADMIN_USER provisioned"
   q_pub=$(printf '%q' "$pub_key")
   if [ "$login_user" = "root" ]; then
     if [ "$use_pwd" = "1" ]; then
-      sshpass -p "$login_pwd" ssh "${base_ssh_opts[@]}" \
+      SSHPASS=$login_pwd sshpass -e ssh "${base_ssh_opts[@]}" \
           "${login_user}@${host}" \
           "bash -s ${q_admin} ${q_pub}" <<<"$provision" \
         || die "admin user provisioning on ${host} failed"
@@ -453,7 +453,7 @@ echo "OK: $ADMIN_USER provisioned"
       {
         printf '%s\n' "$login_pwd"
         printf '%s\n' "$provision"
-      } | sshpass -p "$login_pwd" ssh "${base_ssh_opts[@]}" \
+      } | SSHPASS=$login_pwd sshpass -e ssh "${base_ssh_opts[@]}" \
           "${login_user}@${host}" \
           "sudo -S -p '' bash -s ${q_admin} ${q_pub}" \
         || die "admin user provisioning on ${host} (via sudo) failed"
@@ -613,7 +613,7 @@ ssh::_bootstrap_one_host() {
 
   require_cmd sshpass
   log::node "$host" "ssh-copy-id'ing public key"
-  sshpass -p "$password" \
+  SSHPASS=$password sshpass -e \
     ssh-copy-id -i "$pub_path" \
                 -o StrictHostKeyChecking=accept-new \
                 -o UserKnownHostsFile="${HOME}/.ssh/known_hosts.elchi" \

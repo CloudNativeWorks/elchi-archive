@@ -55,20 +55,11 @@ collector::install_binary() {
 
 # ----- MongoDB URI -------------------------------------------------------
 # Reuses backend::_resolve_mongo_hosts so the collector connects to the
-# exact same mongo topology the backend services do.
+# exact same mongo topology the backend services do; --mongo-uri is in those
+# parts already (settings::mongo).
 collector::_mongo_uri() {
-  # External mode: an operator-supplied URI is the source of truth.
-  if [ "${ELCHI_MONGO_MODE:-local}" = "external" ] && [ -n "${ELCHI_MONGO_URI:-}" ]; then
-    printf '%s' "$ELCHI_MONGO_URI"
-    return
-  fi
-
-  local pair hosts replset user pwd scheme auth_source
+  local pair user pwd
   pair=$(backend::_resolve_mongo_hosts)
-  hosts=${pair%|*}
-  replset=${pair#*|}
-  scheme=${ELCHI_MONGO_SCHEME:-mongodb}
-  auth_source=${ELCHI_MONGO_AUTH_SOURCE:-admin}
 
   if [ "${ELCHI_MONGO_MODE:-local}" = "external" ]; then
     user=${ELCHI_MONGO_USERNAME:-$(secrets::value ELCHI_MONGO_USERNAME)}
@@ -78,25 +69,7 @@ collector::_mongo_uri() {
     pwd=$(secrets::value ELCHI_MONGO_PASSWORD)
   fi
 
-  # Append :<port> to any host token that doesn't already carry one. The
-  # 3-member RS list already has ports; a bare standalone host doesn't.
-  # mongodb+srv URIs never carry ports — skip the rewrite there.
-  if [ "$scheme" != "mongodb+srv" ]; then
-    local rebuilt="" tok
-    local IFS=','
-    for tok in $hosts; do
-      case "$tok" in
-        *:*) ;;
-        *)   tok="${tok}:${ELCHI_MONGO_PORT:-27017}" ;;
-      esac
-      rebuilt="${rebuilt:+$rebuilt,}${tok}"
-    done
-    hosts=$rebuilt
-  fi
-
-  local uri="${scheme}://${user}:${pwd}@${hosts}/?authSource=${auth_source}"
-  [ -n "$replset" ] && uri="${uri}&replicaSet=${replset}"
-  printf '%s' "$uri"
+  settings::mongo_uri "$user" "$pwd" "${pair%|*}" "${pair#*|}"
 }
 
 # ----- env file ----------------------------------------------------------

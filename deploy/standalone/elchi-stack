@@ -720,8 +720,8 @@ cmd_clickhouse_status() {
   fi
 
   _ch_q() {
-    clickhouse-client --host 127.0.0.1 --port 9000 \
-      --user "$user" --password "$pwd" --query "$1" 2>&1
+    CLICKHOUSE_PASSWORD=$pwd clickhouse-client --host 127.0.0.1 --port 9000 \
+      --user "$user" --query "$1" 2>&1
   }
 
   printf '%bClickHouse on this node%b\n' "$C_BOLD" "$C_RESET"
@@ -829,7 +829,8 @@ cmd_mongosh() {
   if ! systemctl is-active --quiet mongod 2>/dev/null; then
     die "mongod not active on this node"
   fi
-  local user pwd authdb=admin
+  local user pwd arg shell=(--shell)
+  for arg in "$@"; do case "$arg" in --eval*|--file*|-f|*.js) shell=() ;; esac; done
   if [ -r /etc/elchi/mongo/root.env ]; then
     user=$(grep -E '^MONGO_ROOT_USERNAME=' /etc/elchi/mongo/root.env | cut -d= -f2-)
     pwd=$( grep -E '^MONGO_ROOT_PASSWORD=' /etc/elchi/mongo/root.env | cut -d= -f2-)
@@ -838,8 +839,8 @@ cmd_mongosh() {
     pwd=$( secrets::value ELCHI_MONGO_PASSWORD)
   fi
   [ -n "$user" ] && [ -n "$pwd" ] || die "mongo credentials not found"
-  exec mongosh --quiet --host 127.0.0.1 --port 27017 \
-    -u "$user" -p "$pwd" --authenticationDatabase "$authdb" "$@"
+  ELCHI_MONGOSH_USER=$user ELCHI_MONGOSH_PWD=$pwd exec mongosh --quiet --host 127.0.0.1 --port 27017 \
+    --eval "$MONGOSH_LOGIN" ${shell[@]+"${shell[@]}"} "$@"
 }
 
 # cmd_ch_client — open clickhouse-client against the LOCAL clickhouse
@@ -855,8 +856,8 @@ cmd_ch_client() {
   user=$(secrets::value ELCHI_CLICKHOUSE_USERNAME); user=${user:-elchi}
   pwd=$( secrets::value ELCHI_CLICKHOUSE_PASSWORD)
   [ -n "$pwd" ] || die "ELCHI_CLICKHOUSE_PASSWORD missing from /etc/elchi/secrets.env"
-  exec clickhouse-client --host 127.0.0.1 --port 9000 \
-    --user "$user" --password "$pwd" --database elchi "$@"
+  CLICKHOUSE_PASSWORD=$pwd exec clickhouse-client --host 127.0.0.1 --port 9000 \
+    --user "$user" --database elchi "$@"
 }
 
 # cmd_ssh — open SSH to a cluster node using the persisted cluster key,
@@ -2274,9 +2275,13 @@ cmd_rotate_secret() {
     return 0
   fi
 
-  local key var
+  local key var next="${ELCHI_ETC}/jwt-secret.next"
   case "$name" in
-    jwt)  var=ELCHI_JWT_SECRET;  key=$(rand_hex 32) ;;
+    # On the disk before anything is sealed with it, and after a failed attempt
+    # the same again: what is already re-encrypted stays readable.
+    jwt)  var=ELCHI_JWT_SECRET
+          [ -s "$next" ] || settings::put "$next" "$(rand_hex 32)" || die "nothing changed"
+          key=$(cat "$next") ;;
     gslb) var=ELCHI_GSLB_SECRET; key=$(rand_alnum 48) ;;
     *) die "unknown secret: $name (use jwt|jwt-finish|gslb|grafana)" ;;
   esac
@@ -2291,9 +2296,11 @@ cmd_rotate_secret() {
   if [ "$name" = jwt ]; then
     # The nodes restart one after the other: until the last has, its calls and
     # sessions are of the secret before.
-    secrets::set ELCHI_JWT_SECRET_PREVIOUS "$(secrets::value ELCHI_JWT_SECRET)"
+    secrets::set ELCHI_JWT_SECRET_PREVIOUS "$(secrets::value ELCHI_JWT_SECRET)" ELCHI_JWT_SECRET "$key"
+    rm -f "$next"
+  else
+    secrets::set "$var" "$key"
   fi
-  secrets::set "$var" "$key"
   _ship_backend_config
   log::ok "${var} rotated and propagated"
   if [ "$name" = jwt ]; then
@@ -2301,39 +2308,9 @@ cmd_rotate_secret() {
   fi
 }
 
-# _ship_backend_config — bring secrets.env to every node, write its values into
-# the backend's configuration there and restart the backend, one node after the
-# other. The files are not rendered anew: the options of the install are not
-# known here, and a render without them would empty the address and the database.
-_ship_backend_config() {
-  # SSH driver — credentials come from persisted /etc/elchi/orchestrator.env
-  # via _ssh_setup, so this works without operator flags.
-  _ssh_setup
-
-  local host
-  while IFS= read -r host <&3; do
-    [ -z "$host" ] && continue
-    if ssh::is_local "$host"; then
-      backend::sync_from_secrets
-      systemctl restart 'elchi-registry.service' 'elchi-controller.service' 'elchi-control-plane-*@*.service' 2>/dev/null || true
-      continue
-    fi
-    # ssh::scp streams via `sudo install /dev/stdin` straight to the final
-    # destination — no /tmp staging, and no secret on a command line.
-    ssh::scp /etc/elchi/secrets.env "$host" /etc/elchi/secrets.env
-    # Explicit `bash -c`: ssh::run_sudo's contract is ARGV. A node without a
-    # registry has no such unit.
-    ssh::run_sudo "$host" bash -c "set -e
-chown root:root /etc/elchi/secrets.env
-chmod 0600 /etc/elchi/secrets.env
-. ${ELCHI_INSTALLER_ROOT}/lib/common.sh
-. ${ELCHI_INSTALLER_ROOT}/lib/secrets.sh
-. ${ELCHI_INSTALLER_ROOT}/lib/backend.sh
-backend::sync_from_secrets
-systemctl try-restart elchi-registry.service || true
-systemctl restart elchi-controller.service \"elchi-control-plane-*@*.service\""
-  done 3< /etc/elchi/nodes.list
-}
+# _ship_backend_config — backend::ship_config, with the credentials persisted in
+# /etc/elchi/orchestrator.env, so without operator flags.
+_ship_backend_config() { _ssh_setup; backend::ship_config; }
 
 # cmd_auth_mode [<agents|proxies|services> <observe|warn|enforce>]
 cmd_auth_mode() {
@@ -2353,7 +2330,9 @@ cmd_auth_mode() {
   esac
   case "$mode" in
     observe|warn) ;;
-    enforce) confirm "Refuse the ${who} that do not identify themselves, in every project? (the UI shows how many are not ready)" || die "aborted; nothing changed" ;;
+    enforce) confirm "Refuse the ${who} that do not identify themselves, in every project? (the UI shows how many are not ready)" || die "aborted; nothing changed"
+             _ssh_setup
+             backend::nodes_current || die "not every node runs a version that identifies itself (named above); nothing changed" ;;
     *) die "usage: elchi-stack auth-mode [services|agents|proxies observe|warn|enforce]" ;;
   esac
   secrets::set "$var" "$mode"

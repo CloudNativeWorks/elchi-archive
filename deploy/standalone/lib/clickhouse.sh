@@ -666,9 +666,9 @@ clickhouse::query() {
   local sql=$1
   local pwd
   pwd=$(clickhouse::_password)
-  clickhouse-client \
+  CLICKHOUSE_PASSWORD=$pwd clickhouse-client \
     --host 127.0.0.1 --port "$ELCHI_PORT_CLICKHOUSE_NATIVE" \
-    --user "${ELCHI_CLICKHOUSE_USERNAME:-elchi}" --password "$pwd" \
+    --user "${ELCHI_CLICKHOUSE_USERNAME:-elchi}" \
     --query "$sql"
 }
 

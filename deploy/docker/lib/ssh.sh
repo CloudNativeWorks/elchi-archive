@@ -44,7 +44,7 @@ ssh::is_local() {
 }
 
 ssh::_wrap() {
-  if [ -n "${ELCHI_SSH_PASSWORD:-}" ]; then sshpass -p "$ELCHI_SSH_PASSWORD" "$@"; else "$@"; fi
+  if [ -n "${ELCHI_SSH_PASSWORD:-}" ]; then SSHPASS=$ELCHI_SSH_PASSWORD sshpass -e "$@"; else "$@"; fi
 }
 
 # ssh::run <host> <cmd...> — run a command on host (locally if host is M1).
@@ -71,14 +71,15 @@ ssh::run_root() {
 # a remote node, preserving modes (tar -p). Used to ship the bind-mounted
 # /etc/elchi tree to every node, since Swarm no longer distributes it for us.
 # Streams tar over the SSH transport (no scp needed; works with key OR password
-# auth via ssh::_wrap). Callers skip M1 (ssh::is_local).
+# auth via ssh::_wrap). Callers skip M1 (ssh::is_local). What follows are tar
+# options, such as --exclude=.
 ssh::copy_tree() {
-  local host=$1 src=$2 dst=$3 sudo=""
+  local host=$1 src=$2 dst=$3 sudo=""; shift 3
   [ -d "$src" ] || return 0
   [ "${ELCHI_SSH_USER:-root}" = "root" ] || sudo="sudo -n "
   ssh::run_root "$host" "mkdir -p $(printf '%q' "$dst")" || return 1
   # NB: plain ssh (not ssh::run, which passes -n) so the tar stream reaches stdin.
-  tar -C "$src" -cf - . \
+  tar -C "$src" "$@" -cf - . \
     | ssh::_wrap ssh "${_SSH_OPTS[@]}" "${ELCHI_SSH_USER}@${host}" \
         "${sudo}tar -C $(printf '%q' "$dst") -xpf -"
 }
@@ -158,7 +159,7 @@ ssh::bootstrap() {
       [ -n "$pw" ] || die "empty password for ${h}"
     fi
     log::node "$h" "distributing SSH key (ssh-copy-id)"
-    sshpass -p "$pw" ssh-copy-id -i "${kp}.pub" \
+    SSHPASS=$pw sshpass -e ssh-copy-id -i "${kp}.pub" \
       -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$kh" -p "$port" \
       "${user}@${h}" >/dev/null 2>&1 \
       || die "ssh-copy-id to ${h} failed (wrong password, or ${user} login disabled?)"

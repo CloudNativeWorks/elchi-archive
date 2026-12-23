@@ -57,10 +57,10 @@ else
 fi
 
 # ----- settings of the last run ------------------------------------------
-# Read before the defaults, so that a re-run which does not repeat a flag keeps
-# what the installation has. A remote node (--bundle) is told everything by M1.
+# What a re-run which does not repeat a flag keeps (lib/settings.sh). A remote
+# node (--bundle) is told everything by M1.
 SETTINGS_KEPT="ELCHI_NODES ELCHI_MAIN_ADDRESS ELCHI_PORT ELCHI_HOSTNAMES ELCHI_TLS_ENABLED ELCHI_TIMEZONE
-  ELCHI_MONGO_MODE ELCHI_MONGO_VERSION ELCHI_MONGO_HOSTS ELCHI_MONGO_USERNAME ELCHI_MONGO_PASSWORD
+  ELCHI_MONGO_MODE ELCHI_MONGO_VERSION ELCHI_MONGO_URI ELCHI_MONGO_HOSTS ELCHI_MONGO_USERNAME ELCHI_MONGO_PASSWORD
   ELCHI_MONGO_DATABASE ELCHI_MONGO_SCHEME ELCHI_MONGO_PORT ELCHI_MONGO_REPLICASET ELCHI_MONGO_TLS_ENABLED
   ELCHI_MONGO_AUTH_SOURCE ELCHI_MONGO_AUTH_MECHANISM ELCHI_MONGO_TIMEOUT_MS ELCHI_MONGO_DATA_DIR
   ELCHI_VM_MODE ELCHI_VM_ENDPOINT ELCHI_VM_DATA_DIR ELCHI_VM_RETENTION
@@ -76,12 +76,21 @@ SETTINGS_KEPT=$(printf '%s ' $SETTINGS_KEPT) # one line: settings.sh looks a nam
 SETTINGS_FILE=${ELCHI_SETTINGS_FILE:-/etc/elchi/settings.env}
 # shellcheck source=lib/settings.sh
 . "${SCRIPT_DIR}/lib/settings.sh"
-case " $* " in
-  *" --bundle="*|*" --skip-orchestration "*) ;;
-  *) settings::load "$SETTINGS_FILE" "$@" ;;
-esac
+# shellcheck source=lib/installed.sh
+. "${SCRIPT_DIR}/lib/installed.sh"
+SETTINGS_NO_FLAG="ELCHI_TLS_ENABLED ELCHI_CLICKHOUSE_USERNAME ELCHI_CLICKHOUSE_TABLE ELCHI_LOG_REPORT_CALLER"
 
 # ----- defaults ----------------------------------------------------------
+# After the flags: the flags, else the settings of the last run, else these.
+defaults() {
+local remote=0
+if [ "${ELCHI_SKIP_ORCHESTRATION:-0}" = 1 ] || [ -n "${ELCHI_BUNDLE_PATH:-}" ]; then remote=1; fi
+if [ "$remote" = 0 ]; then
+  installed::read "${SETTINGS_FILE%/*}" || true
+  settings::load "$SETTINGS_FILE" || exit 1
+fi
+settings::mongo || exit 1
+
 ELCHI_NODES=${ELCHI_NODES:-}
 # Track whether the operator explicitly chose an SSH user (via env var or
 # --ssh-user=...). When NOT explicit and we end up in the interactive
@@ -114,7 +123,7 @@ ELCHI_SSH_BOOTSTRAP=${ELCHI_SSH_BOOTSTRAP:-0}
 #
 # Opt out with --no-admin-user (legacy mode: orchestration stays on
 # the original login user). Override the name with --admin-user=NAME.
-ELCHI_ADMIN_USER=${ELCHI_ADMIN_USER:-elchi-cluster-admin}
+ELCHI_ADMIN_USER=${ELCHI_ADMIN_USER-elchi-cluster-admin} # empty: --no-admin-user
 ELCHI_CREATE_ADMIN_USER=${ELCHI_CREATE_ADMIN_USER:-1}
 
 # Backend variants. Each entry is a full asset name, e.g.
@@ -146,20 +155,15 @@ ELCHI_TLS_CERT_PATH=${ELCHI_TLS_CERT_PATH:-}
 ELCHI_TLS_KEY_PATH=${ELCHI_TLS_KEY_PATH:-}
 ELCHI_TLS_CA_PATH=${ELCHI_TLS_CA_PATH:-}
 
-ELCHI_MONGO_MODE=${ELCHI_MONGO_MODE:-local}
+# The mode, database, scheme, port, TLS and login database: settings::mongo.
 ELCHI_MONGO_URI=${ELCHI_MONGO_URI:-}
 ELCHI_MONGO_VERSION=${ELCHI_MONGO_VERSION:-auto}
 # Granular external-mongo fields. Each maps to a Helm values.yaml key
-# (`global.mongodb.<field>`) and overrides whatever URI parsing produced.
+# (`global.mongodb.<field>`) and comes before the same part of --mongo-uri.
 ELCHI_MONGO_HOSTS=${ELCHI_MONGO_HOSTS:-}
 ELCHI_MONGO_USERNAME=${ELCHI_MONGO_USERNAME:-}
 ELCHI_MONGO_PASSWORD=${ELCHI_MONGO_PASSWORD:-}
-ELCHI_MONGO_DATABASE=${ELCHI_MONGO_DATABASE:-elchi}
-ELCHI_MONGO_SCHEME=${ELCHI_MONGO_SCHEME:-mongodb}
-ELCHI_MONGO_PORT=${ELCHI_MONGO_PORT:-27017}
 ELCHI_MONGO_REPLICASET=${ELCHI_MONGO_REPLICASET:-}
-ELCHI_MONGO_TLS_ENABLED=${ELCHI_MONGO_TLS_ENABLED:-false}
-ELCHI_MONGO_AUTH_SOURCE=${ELCHI_MONGO_AUTH_SOURCE:-admin}
 ELCHI_MONGO_AUTH_MECHANISM=${ELCHI_MONGO_AUTH_MECHANISM:-}
 ELCHI_MONGO_TIMEOUT_MS=${ELCHI_MONGO_TIMEOUT_MS:-9000}
 ELCHI_MONGO_DATA_DIR=${ELCHI_MONGO_DATA_DIR:-/var/lib/mongodb}
@@ -286,6 +290,10 @@ ELCHI_SECRETS_FROM=${ELCHI_SECRETS_FROM:-}
 ELCHI_SKIP_ORCHESTRATION=${ELCHI_SKIP_ORCHESTRATION:-0}
 ELCHI_INSTALL_PHASE=${ELCHI_INSTALL_PHASE:-all}
 
+# The second pass of --dry-run has everything in its environment.
+if [ "$remote" = 0 ] && [ "${ELCHI_ETC:-/etc/elchi}" = /etc/elchi ]; then settings::changes || exit 1; fi
+}
+
 # ----- usage -------------------------------------------------------------
 print_usage() {
   cat <<EOF
@@ -396,7 +404,8 @@ Who may talk to the backend (kept until given again; later: elchi-stack auth-mod
                                        not identify itself; the UI shows them
 
 A re-run keeps every setting it does not repeat (/etc/elchi/settings.env, root
-only); a flag given empty (--hostnames=) goes back to the default. Versions are
+only; without that file they are read from the installation, and what cannot be
+read is asked for); a flag given empty (--hostnames=) goes back to the default. Versions are
 not kept: use upgrade.sh.
 
 Op-mode
@@ -443,71 +452,6 @@ Internal (set by orchestrator on remote nodes — don't pass directly):
   --bundle-key=<key>
 
 EOF
-}
-
-# parse_mongo_uri <uri> — decompose mongodb:// URI into granular
-# ELCHI_MONGO_* env vars. Skipped for any field the operator already set
-# explicitly (granular flag wins).
-#
-# Form: mongodb[+srv]://[user:pass@]host1[:port1][,host2[:port2]...]/db?key=val&...
-# Recognised query keys: replicaSet, authSource, authMechanism, tls.
-parse_mongo_uri() {
-  local uri=$1
-  local scheme="mongodb"
-  case "$uri" in
-    mongodb://*)     uri=${uri#mongodb://};       scheme=mongodb ;;
-    mongodb+srv://*) uri=${uri#mongodb+srv://};   scheme=mongodb+srv ;;
-    *) die "invalid --mongo-uri (must start with mongodb:// or mongodb+srv://)" ;;
-  esac
-  [ -z "$ELCHI_MONGO_SCHEME" ] && ELCHI_MONGO_SCHEME=$scheme
-
-  # Split off ?query
-  local query=""
-  if [[ "$uri" == *\?* ]]; then
-    query=${uri#*\?}
-    uri=${uri%%\?*}
-  fi
-  # Split off /db
-  local path=""
-  if [[ "$uri" == */* ]]; then
-    path=${uri#*/}
-    uri=${uri%%/*}
-  fi
-  # Split off user:pass@
-  local creds="" hostlist="$uri"
-  if [[ "$uri" == *@* ]]; then
-    creds=${uri%%@*}
-    hostlist=${uri#*@}
-  fi
-
-  if [ -n "$creds" ]; then
-    local u=${creds%%:*}
-    local p=""
-    [[ "$creds" == *:* ]] && p=${creds#*:}
-    [ -z "$ELCHI_MONGO_USERNAME" ] && ELCHI_MONGO_USERNAME=$u
-    [ -z "$ELCHI_MONGO_PASSWORD" ] && ELCHI_MONGO_PASSWORD=$p
-  fi
-
-  [ -z "$ELCHI_MONGO_HOSTS" ] && ELCHI_MONGO_HOSTS=$hostlist
-
-  if [ -n "$path" ]; then
-    [ -z "$ELCHI_MONGO_DATABASE" ] && ELCHI_MONGO_DATABASE=$path
-  fi
-
-  if [ -n "$query" ]; then
-    local kv key val
-    local IFS='&'
-    for kv in $query; do
-      key=${kv%%=*}
-      val=${kv#*=}
-      case "$key" in
-        replicaSet)     [ -z "$ELCHI_MONGO_REPLICASET" ]     && ELCHI_MONGO_REPLICASET=$val ;;
-        authSource)     [ -z "$ELCHI_MONGO_AUTH_SOURCE" ]    && ELCHI_MONGO_AUTH_SOURCE=$val ;;
-        authMechanism)  [ -z "$ELCHI_MONGO_AUTH_MECHANISM" ] && ELCHI_MONGO_AUTH_MECHANISM=$val ;;
-        tls|ssl)        [ -z "$ELCHI_MONGO_TLS_ENABLED" ]    && ELCHI_MONGO_TLS_ENABLED=$val ;;
-      esac
-    done
-  fi
 }
 
 # ----- argparse ----------------------------------------------------------
@@ -572,7 +516,7 @@ parse_args() {
       --vm-retention=*)                       ELCHI_VM_RETENTION=${1#*=} ;;
       --grafana-user=*)                       ELCHI_GRAFANA_USER=${1#*=} ;;
       --grafana-password=*)                   ELCHI_GRAFANA_PASSWORD=${1#*=} ;;
-      --grafana-allow-plugin=*)               ELCHI_GRAFANA_ALLOW_PLUGINS="${ELCHI_GRAFANA_ALLOW_PLUGINS}${ELCHI_GRAFANA_ALLOW_PLUGINS:+,}${1#*=}" ;;
+      --grafana-allow-plugin=*)               settings::list ELCHI_GRAFANA_ALLOW_PLUGINS "${1#*=}" ;;
       --gslb)                                 ELCHI_INSTALL_GSLB=1 ;;
       --no-gslb)                              ELCHI_INSTALL_GSLB=0 ;;
       --gslb-zone=*)                          ELCHI_GSLB_ZONE=${1#*=}; _ELCHI_GSLB_ZONE_EXPLICIT=1 ;;
@@ -622,6 +566,7 @@ parse_args() {
     esac
     shift
   done
+  defaults
 
   # --nodes default: single-VM install on the current host. Operator
   # who runs the curl one-liner without any --nodes flag almost always
@@ -645,14 +590,6 @@ parse_args() {
   # main-address is the public DNS / IP the UI's API_URL resolves to,
   # and the cert SAN that any browser hitting any node needs to validate.
   [ -n "$ELCHI_MAIN_ADDRESS" ] || { printf 'error: --main-address is required\n\n' >&2; print_usage; exit 2; }
-
-  # External-mongo URI parsing. If the operator passed --mongo-uri,
-  # decompose it into the granular ELCHI_MONGO_* variables so backend.sh
-  # can write each field individually (matching Helm's `global.mongodb.*`
-  # value flow). Granular flags ALWAYS win — the URI only fills gaps.
-  if [ "$ELCHI_MONGO_MODE" = "external" ] && [ -n "$ELCHI_MONGO_URI" ]; then
-    parse_mongo_uri "$ELCHI_MONGO_URI"
-  fi
 
   # Grafana password is now persisted in /etc/elchi/secrets.env by
   # secrets::generate (or imported from the bundle). The random-mint
@@ -1327,6 +1264,7 @@ orchestrate_collect_ports_for() {
 # ----- orchestrator (M1) ------------------------------------------------
 orchestrate() {
   log::step "Orchestrating cluster install"
+  backend::enforce_ask
 
   # --dry-run: do everything that's PURE COMPUTE (preflight, hostname
   # collection, topology compute, secret generation in a tmpdir, plan
@@ -1732,6 +1670,7 @@ EOF
   fi
 
   orchestrate_close_bridge "${hosts[@]}"
+  backend::enforce_last
   local fw_rc=0
   firewall::settle "${hosts[@]}" || fw_rc=1
 

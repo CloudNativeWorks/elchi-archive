@@ -30,6 +30,8 @@ stackgen::_cfghash() {
 
 # ----- image helpers -------------------------------------------------------
 stackgen::_repo() { printf '%s' "${ELCHI_IMAGE_REPO:-${ELCHI_DEFAULT_IMAGE_REPO:-jhonbrownn}}"; }
+# stackgen::mounted <dir> — the files of it that the generated stack mounts.
+stackgen::mounted() { grep -oE "source: $1/[^,} ]+" "${GEN_DIR}/stack.yml" | sed 's/^source: //' | sort -u; }
 stackgen::_backend_image() { printf '%s/elchi-backend:%s' "$(stackgen::_repo)" "$1"; }
 
 # Elchi runtime node count + per-node placement (standalone parity: every
@@ -337,12 +339,15 @@ EOF
       restart_policy: {condition: on-failure}
 EOF
 
+    # The three backend commands below stop in order within 25 s (Docker's
+    # default would kill them after 10): stop_grace_period.
     # ---- registry (global HA) ----
     cfgh=$(stackgen::_cfghash "$C/config-prod-${first_variant}.yaml")
     cat <<EOF
   elchi-registry:
     image: $(stackgen::_backend_image "$first_variant")
     command: ["elchi-registry", "--config", "/config/config-prod.yaml", "--port=${PORT_REGISTRY_GRPC:-1870}"]
+    stop_grace_period: 30s
     environment:
       REGISTRY_LISTEN_ADDR: "0.0.0.0:${PORT_REGISTRY_GRPC:-1870}"
     labels:
@@ -366,6 +371,7 @@ EOF
   elchi-controller-node${ni}:
     image: $(stackgen::_backend_image "$first_variant")
     command: ["elchi-controller", "--config", "/config/config-prod.yaml"]
+    stop_grace_period: 30s
     hostname: node${ni}
     environment:
       ELCHI_NODE_HOST: "node${ni}"
@@ -402,6 +408,7 @@ EOF
   ${cpsvc}:
     image: $(stackgen::_backend_image "$v")
     command: ["elchi-control-plane", "--config", "/config/config-prod.yaml"]
+    stop_grace_period: 30s
     hostname: node${ni}
     environment:
       ELCHI_NODE_HOST: "node${ni}"

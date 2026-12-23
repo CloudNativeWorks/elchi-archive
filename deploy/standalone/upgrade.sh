@@ -143,7 +143,12 @@ Op-mode:
                                      ports (see install.sh --help)
   --service-auth= --agent-auth= --proxy-auth=observe|warn|enforce
                                     who may talk to the backend without
-                                     identifying itself (default: as it is)
+                                     identifying itself (default: as it is).
+                                     enforce is set last, once every node
+                                     runs the new version
+
+Every other setting stays (/etc/elchi/settings.env, or read from the
+installation). To change one, run install.sh with its flag.
   -h | --help
 
 Examples:
@@ -249,34 +254,6 @@ CUR_UI=$(awk '/^  ui:/{print $2; exit}' /etc/elchi/topology.full.yaml)
 CUR_ENVOY=$(awk '/^  envoy:/{print $2; exit}' /etc/elchi/topology.full.yaml)
 CUR_COREDNS=$(awk '/^  coredns:/{print $2; exit}' /etc/elchi/topology.full.yaml)
 CUR_COLLECTOR=$(awk '/^  collector:/{print $2; exit}' /etc/elchi/topology.full.yaml)
-# Cluster-block fields persisted by topology::compute. These cover every
-# operator-tunable knob that affects rendered configs — without
-# re-supplying them on upgrade, install.sh's defaults would silently
-# overwrite the operator's intent (external mode → local, custom CORS →
-# *, custom JWT TTL → defaults, etc).
-_cluster_get() {
-  awk -v k="$1" '/^cluster:/{f=1; next} f && $1 == k":"{print $2; exit}' \
-    /etc/elchi/topology.full.yaml
-}
-CUR_INSTALL_COLLECTOR=$(_cluster_get install_collector)
-CUR_CLICKHOUSE_MODE=$(  _cluster_get clickhouse_mode)
-CUR_MONGO_MODE=$(       _cluster_get mongo_mode)
-CUR_VM_MODE=$(          _cluster_get vm_mode)
-CUR_VM_ENDPOINT=$(      _cluster_get vm_endpoint)
-CUR_INTERNAL_COMM=$(    _cluster_get internal_communication)
-CUR_CORS_ORIGINS=$(     _cluster_get cors_origins)
-CUR_JWT_ACCESS=$(       _cluster_get jwt_access_duration)
-CUR_JWT_REFRESH=$(      _cluster_get jwt_refresh_duration)
-CUR_LOG_LEVEL=$(        _cluster_get log_level)
-CUR_LOG_FORMAT=$(       _cluster_get log_format)
-CUR_ENABLE_DEMO=$(      _cluster_get enable_demo)
-CUR_HOSTNAMES=$(        _cluster_get hostnames)
-CUR_GSLB_FORWARDERS=$(  _cluster_get gslb_forwarders)
-CUR_GSLB_STATIC=$(      _cluster_get gslb_static_records)
-CUR_GSLB_TTL=$(         _cluster_get gslb_ttl)
-CUR_GSLB_SYNC=$(        _cluster_get gslb_sync_interval)
-CUR_GSLB_TIMEOUT=$(     _cluster_get gslb_timeout)
-CUR_GSLB_TLS_SKIP=$(    _cluster_get gslb_tls_skip_verify)
 mapfile -t CUR_VARIANTS < <(awk '/^  backend_variants:/{f=1; next} f && /^    -/{print $2}
                                  f && /^[a-zA-Z]/{exit}' /etc/elchi/topology.full.yaml)
 
@@ -432,13 +409,8 @@ fi
 NODES=$(cat /etc/elchi/nodes.list 2>/dev/null | paste -sd, -)
 [ -n "$NODES" ] || die "no /etc/elchi/nodes.list — install state is missing"
 
+# For the summary; install.sh reads it, and every other setting, itself.
 MAIN_ADDR=$(awk '/^cluster:/{f=1; next} f && /^[[:space:]]+main_address:/{print $2; exit}' /etc/elchi/topology.full.yaml)
-PORT=$(awk     '/^cluster:/{f=1; next} f && /^[[:space:]]+port:/{print $2; exit}' /etc/elchi/topology.full.yaml)
-INSTALL_GSLB=$(awk '/^cluster:/{f=1; next} f && /^[[:space:]]+install_gslb:/{print $2; exit}' /etc/elchi/topology.full.yaml)
-GSLB_ZONE=$(awk '/^cluster:/{f=1; next} f && /^[[:space:]]+gslb_zone:/{print $2; exit}' /etc/elchi/topology.full.yaml)
-GSLB_ADMIN_EMAIL=$(awk '/^cluster:/{f=1; next} f && /^[[:space:]]+gslb_admin_email:/{print $2; exit}' /etc/elchi/topology.full.yaml)
-GSLB_NAMESERVERS=$(awk '/^cluster:/{f=1; next} f && /^[[:space:]]+gslb_nameservers:/{print $2; exit}' /etc/elchi/topology.full.yaml)
-GSLB_REGIONS=$(awk '/^cluster:/{f=1; next} f && /^[[:space:]]+gslb_regions:/{print $2; exit}' /etc/elchi/topology.full.yaml)
 
 # Compose the union explicitly so order is deterministic: kept first
 # (preserves existing port allocations), then added. Build via array
@@ -449,86 +421,23 @@ GSLB_REGIONS=$(awk '/^cluster:/{f=1; next} f && /^[[:space:]]+gslb_regions:/{pri
 _union=("${KEPT_VARIANTS[@]}" "${ADDED_VARIANTS[@]}")
 UNION_VARIANTS=$(IFS=,; printf '%s' "${_union[*]}")
 
+# Only what this upgrade changes. The settings of the installation (database,
+# TLS, GSLB, ...) come from /etc/elchi/settings.env or, after an installer that
+# did not write it, from what is installed: lib/settings.sh, one way for a
+# re-run and an upgrade.
 cmd=(bash "${SCRIPT_DIR}/install.sh"
-  --nodes="$NODES"
   --backend-version="$UNION_VARIANTS"
   --ui-version="$NEW_UI_VERSION"
   --envoy-version="$NEW_ENVOY_VERSION"
-  --main-address="$MAIN_ADDR"
-  --port="$PORT"
   --non-interactive
   --upgrade-mode
 )
 [ -n "$NEW_COREDNS_VERSION" ]    && cmd+=(--coredns-version="$NEW_COREDNS_VERSION")
-# elchi-collector / ClickHouse — preserve the feature state captured at
-# install time so an upgrade rerun doesn't silently flip it.
 [ -n "$NEW_COLLECTOR_VERSION" ]  && cmd+=(--collector-version="$NEW_COLLECTOR_VERSION")
-[ "$CUR_INSTALL_COLLECTOR" = "0" ] && cmd+=(--no-collector)
-[ -n "$CUR_CLICKHOUSE_MODE" ]    && cmd+=(--clickhouse="$CUR_CLICKHOUSE_MODE")
-# External ClickHouse: re-supply the operator's URI so the upgrade rerun
-# of install.sh doesn't abort ("external ClickHouse requires
-# --clickhouse-uri"). It was never persisted to topology.full.yaml
-# (which is world-readable + bundled) because it carries credentials —
-# read it back from the collector's env file instead (mode 0640 root).
-if [ "$CUR_CLICKHOUSE_MODE" = "external" ] && [ -f /etc/elchi/collector.env ]; then
-  CUR_CLICKHOUSE_URI=$(grep -E '^CLICKHOUSE_URI=' /etc/elchi/collector.env 2>/dev/null | head -n1 | cut -d= -f2-)
-  [ -n "$CUR_CLICKHOUSE_URI" ] && cmd+=(--clickhouse-uri="$CUR_CLICKHOUSE_URI")
-fi
-
-# Mongo mode + external URI / password. mongo_mode lives in topology;
-# the secret-bearing URI / password do NOT (topology is world-readable)
-# and are recovered from the running config-prod.yaml instead.
-[ -n "$CUR_MONGO_MODE" ]         && cmd+=(--mongo="$CUR_MONGO_MODE")
-if [ "$CUR_MONGO_MODE" = "external" ]; then
-  # Pull the operator's external mongo URI from a config-prod.yaml on
-  # disk. Any backend variant's copy works — they all render the same
-  # MONGODB_HOSTS line. We use HOSTS as the canonical signal and let
-  # install.sh's parse_mongo_uri / _resolve_mongo_hosts derive the rest.
-  _cur_mongo_hosts=$(awk -F'"' '/^MONGODB_HOSTS:/{print $2; exit}' \
-    /etc/elchi/*/config-prod.yaml 2>/dev/null | head -n1)
-  _cur_mongo_user=$( awk -F'"' '/^MONGODB_USERNAME:/{print $2; exit}' \
-    /etc/elchi/*/config-prod.yaml 2>/dev/null | head -n1)
-  _cur_mongo_pwd=$(  awk -F'"' '/^MONGODB_PASSWORD:/{print $2; exit}' \
-    /etc/elchi/*/config-prod.yaml 2>/dev/null | head -n1)
-  [ -n "$_cur_mongo_hosts" ] && cmd+=(--mongo-hosts="$_cur_mongo_hosts")
-  [ -n "$_cur_mongo_user" ]  && cmd+=(--mongo-username="$_cur_mongo_user")
-  [ -n "$_cur_mongo_pwd" ]   && cmd+=(--mongo-password="$_cur_mongo_pwd")
-fi
-
-# VictoriaMetrics mode + endpoint. Endpoint is plain (no creds) — safe
-# to persist in topology, so we forward it verbatim here.
-[ -n "$CUR_VM_MODE" ]            && cmd+=(--vm="$CUR_VM_MODE")
-[ -n "$CUR_VM_ENDPOINT" ]        && cmd+=(--vm-endpoint="$CUR_VM_ENDPOINT")
-
-# Backend behaviour — every node renders identical config-prod.yaml.
-[ -n "$CUR_INTERNAL_COMM" ]      && cmd+=(--internal-communication="$CUR_INTERNAL_COMM")
-[ -n "$CUR_CORS_ORIGINS" ]       && cmd+=(--cors-origins="$CUR_CORS_ORIGINS")
-[ -n "$CUR_JWT_ACCESS" ]         && cmd+=(--jwt-access-duration="$CUR_JWT_ACCESS")
-[ -n "$CUR_JWT_REFRESH" ]        && cmd+=(--jwt-refresh-duration="$CUR_JWT_REFRESH")
-[ -n "$CUR_LOG_LEVEL" ]          && cmd+=(--log-level="$CUR_LOG_LEVEL")
-[ -n "$CUR_LOG_FORMAT" ]         && cmd+=(--log-format="$CUR_LOG_FORMAT")
-[ "$CUR_ENABLE_DEMO" = "true" ]  && cmd+=(--enable-demo)
-[ -n "$CUR_HOSTNAMES" ]          && cmd+=(--hostnames="$CUR_HOSTNAMES")
-
-# GSLB extras beyond zone/admin-email (those were already forwarded below).
-[ -n "$CUR_GSLB_FORWARDERS" ]    && cmd+=(--gslb-forwarders="$CUR_GSLB_FORWARDERS")
-[ -n "$CUR_GSLB_STATIC" ]        && cmd+=(--gslb-static-records="$CUR_GSLB_STATIC")
-[ -n "$CUR_GSLB_TTL" ]           && cmd+=(--gslb-ttl="$CUR_GSLB_TTL")
-[ -n "$CUR_GSLB_SYNC" ]          && cmd+=(--gslb-sync-interval="$CUR_GSLB_SYNC")
-[ -n "$CUR_GSLB_TIMEOUT" ]       && cmd+=(--gslb-timeout="$CUR_GSLB_TIMEOUT")
-[ "$CUR_GSLB_TLS_SKIP" = "1" ]   && cmd+=(--gslb-tls-skip-verify)
-
 [ -n "$NEW_MONGO_VERSION" ]      && cmd+=(--mongo-version="$NEW_MONGO_VERSION")
 [ -n "$NEW_GRAFANA_USER" ]       && cmd+=(--grafana-user="$NEW_GRAFANA_USER")
-[ -n "$NEW_GRAFANA_PASSWORD" ]   && cmd+=(--grafana-password="$NEW_GRAFANA_PASSWORD")
-case "$INSTALL_GSLB" in
-  1) cmd+=(--gslb) ;;
-  0) cmd+=(--no-gslb) ;; # install.sh's default is on
-esac
-[ -n "$GSLB_ZONE" ]              && cmd+=(--gslb-zone="$GSLB_ZONE")
-[ -n "$GSLB_ADMIN_EMAIL" ]       && cmd+=(--gslb-admin-email="$GSLB_ADMIN_EMAIL")
-[ -n "$GSLB_NAMESERVERS" ]       && cmd+=(--gslb-nameservers="$GSLB_NAMESERVERS")
-[ -n "$GSLB_REGIONS" ]           && cmd+=(--gslb-regions="$GSLB_REGIONS")
+# Not as an argument: those are in the process list.
+[ -z "$NEW_GRAFANA_PASSWORD" ]   || export ELCHI_GRAFANA_PASSWORD=$NEW_GRAFANA_PASSWORD
 # OS patch flag: install.sh defaults to --no-upgrade-os, so we only
 # need to forward when the operator opted in via --upgrade-os here.
 [ "$UPGRADE_OS" = "1" ]          && cmd+=(--upgrade-os)
@@ -540,37 +449,8 @@ cmd+=(${AUTH_FLAGS[@]+"${AUTH_FLAGS[@]}"})
 [ -n "${ELCHI_SSH_KEY:-}" ]      && cmd+=(--ssh-key="$ELCHI_SSH_KEY")
 [ -n "${ELCHI_SSH_PORT:-}" ]     && cmd+=(--ssh-port="$ELCHI_SSH_PORT")
 
-# recover_settings — an installation from before settings.env: what the flags
-# above do not carry is read from the files it was rendered into, and handed to
-# install.sh in the environment. That run writes settings.env.
-recover_settings() {
-  local conf unit=/etc/systemd/system name
-  # take <setting> <file> <pattern, its first group the value>
-  take() {
-    local v
-    [ -f "$2" ] && [ -z "${!1+x}" ] || return 0
-    v=$(sed -nE "s~${3}.*~\\1~p" "$2" | sed -n 1p)
-    [ -z "$v" ] || export "$1=$v"
-  }
-  conf=$(printf '%s\n' /etc/elchi/*/config-prod.yaml | sed -n 1p)
-  take ELCHI_TLS_ENABLED "$conf" '^ELCHI_TLS_ENABLED: *"([^"]*)"'
-  if [ "$CUR_MONGO_MODE" = "external" ]; then
-    for name in DATABASE SCHEME PORT REPLICASET TLS_ENABLED AUTH_SOURCE AUTH_MECHANISM; do
-      take "ELCHI_MONGO_${name}" "$conf" "^MONGODB_${name}: *\"([^\"]*)\""
-    done
-    take ELCHI_MONGO_TIMEOUT_MS "$conf" '^MONGODB_TIMEOUTMS: *"([^"]*)"'
-  fi
-  take ELCHI_TIMEZONE "${unit}/elchi-controller.service" '^Environment=TZ=([^ ]*)'
-  take ELCHI_VM_RETENTION "${unit}/elchi-victoriametrics.service" '.*-retentionPeriod=([^ ]+)'
-  take ELCHI_VM_DATA_DIR "${unit}/elchi-victoriametrics.service" '.*-storageDataPath=([^ ]+)'
-  take ELCHI_COLLECTOR_RETENTION_DAYS /etc/elchi/collector.env '^RETENTION_DAYS=(.*)'
-  take ELCHI_CLICKHOUSE_DATABASE /etc/elchi/collector.env '^CLICKHOUSE_DATABASE=(.*)'
-  take ELCHI_GRAFANA_ALLOW_PLUGINS "${ELCHI_CONFIG}/grafana/grafana.ini" '^allow_loading_unsigned_plugins *= *(.*)'
-}
-[ -f "${ELCHI_SETTINGS_FILE:-/etc/elchi/settings.env}" ] || recover_settings
-
 log::step "Re-running install.sh with merged version set"
-log::info "executing: ${cmd[*]}"
+log::info "executing:$(invocation::masked "${cmd[@]}")"
 install_rc=0
 complete_file=$(mktemp)
 ELCHI_COMPLETE_FILE=$complete_file "${cmd[@]}" || install_rc=$?

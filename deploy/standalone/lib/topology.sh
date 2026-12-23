@@ -14,6 +14,9 @@
 # (RHEL 9 minimal has no jq either; we install it in preflight). All
 # emission goes through small writer helpers so format stays stable.
 
+# settings::put, where the caller has it not (as in secrets.sh).
+declare -F settings::put >/dev/null || . "$(dirname "${BASH_SOURCE[0]}")/settings.sh"
+
 # Backend listen-port bases. Operator-defined (NOT Helm-aligned) so the
 # operator gets predictable, sequential numbers for every variant
 # regardless of cluster topology.
@@ -194,10 +197,10 @@ topology::is_clickhouse_node() {
 
 # topology::set_cluster_field <key> <value> — change one existing value.
 topology::set_cluster_field() {
-  local topo="${ELCHI_ETC}/topology.full.yaml"
-  sed "s/^  $1: .*/  $1: $2/" "$topo" > "${topo}.tmp"
-  chmod 0644 "${topo}.tmp"
-  mv -f "${topo}.tmp" "$topo"
+  local topo="${ELCHI_ETC}/topology.full.yaml" text
+  text=$(sed "s/^  $1: .*/  $1: $2/" "$topo") && [ -n "$text" ] || die "${topo} cannot be read"
+  settings::put "$topo" "${text}"$'\n' || die "$1 is not saved"
+  chmod 0644 "$topo"
 }
 
 # topology::_csv <list> — "a, b" as "a,b". Readers of the topology take the

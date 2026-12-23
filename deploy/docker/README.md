@@ -63,11 +63,27 @@ A re-run and an upgrade keep every setting they do not repeat
 the default. Versions are not kept: without a version flag the installer's own
 (`versions.env`) are installed.
 
+Without that file (an installation of an earlier installer) the settings are
+read from what is installed; what cannot be read back stops the run, which names
+it and how to give it. A run never changes the database, TLS, GSLB, ClickHouse,
+VictoriaMetrics or an auth mode without being asked: it stops and says so.
+
+The database is one address: a new `--mongo-uri=`, `--mongo-hosts=` or
+`--mongo=local` replaces every part of the one before (user, database, TLS,
+replica set, login database), for the backend and the collector alike. What the
+address names (`/database`, `tls=`, `authSource=`, ...) counts unless a flag of
+its own is given.
+
+`enforce` refuses who does not identify itself, so it is set as the last step,
+after every node was seen running this version; otherwise the run ends with the
+mode as it was.
+
 `--main-address=` (required the first time) · `--port=` (443) · `--ui-port=` (8080) ·
 `--backend-version=<csv>` · `--ui-version=` · `--coredns-version=` ·
 `--collector-version=` · `--image-repo=` · `--tls=self-signed|provided`
 (`--cert= --key=`) · `--no-gslb` / `--gslb-zone=` / `--gslb-publish` ·
-`--no-collector` · `--mongo=local|external` (`--mongo-uri=`) · `--clickhouse=…` ·
+`--no-collector` · `--mongo=local|external` (`--mongo-uri=`, or the parts:
+`--mongo-hosts=` … see `--help`) · `--clickhouse=…` ·
 `--vm=…` · `--grafana-user= --grafana-password=` · `--enable-demo` ·
 `--service-auth=` / `--agent-auth=` / `--proxy-auth=observe|warn|enforce` ·
 `--rotate-jwt`, then `--rotate-jwt-finish` ·
@@ -81,7 +97,7 @@ live in **`versions.env`** (the single source of truth, parallel to the
 standalone `lib/versions.sh`).
 
 `--dry-run` renders everything into the state dir and writes the stack file
-**without deploying** — inspect `~/.elchi-docker/gen/`.
+**without deploying** — inspect `~/.elchi-docker/dry-run/`.
 
 ## What runs
 

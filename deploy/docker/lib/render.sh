@@ -133,19 +133,24 @@ render::_proto() {
   fi
 }
 
-# render::_mongo_uri — collector/standalone mongo connection URI.
+# render::_mongo_target — hosts, replica set, user, password, a line each: the
+# one database of the backend and the collector.
+render::_mongo_target() {
+  if [ "${ELCHI_MONGO_MODE:-local}" = "external" ]; then
+    printf '%s\n' "${ELCHI_MONGO_HOSTS:?external MongoDB requires --mongo-uri or --mongo-hosts}" "${ELCHI_MONGO_REPLICASET:-}" \
+      "${ELCHI_MONGO_USERNAME:-$(sec ELCHI_MONGO_USERNAME)}" "${ELCHI_MONGO_PASSWORD:-$(sec ELCHI_MONGO_PASSWORD)}"
+  elif render::_ha; then
+    # HA: 3-member replica set across elchi-mongo-1..N (ports embedded).
+    printf '%s\n' "$(render::_mongo_member_hosts)" "${ELCHI_MONGO_REPLICASET:-elchi-rs}" "$(sec ELCHI_MONGO_USERNAME)" "$(sec ELCHI_MONGO_PASSWORD)"
+  else
+    printf '%s\n' "$SVC_MONGO" '' "$(sec ELCHI_MONGO_USERNAME)" "$(sec ELCHI_MONGO_PASSWORD)"
+  fi
+}
+
+# render::_mongo_uri — the same database as an address, for the collector.
 render::_mongo_uri() {
-  if [ "${ELCHI_MONGO_MODE:-local}" = "external" ] && [ -n "${ELCHI_MONGO_URI:-}" ]; then
-    printf '%s' "$ELCHI_MONGO_URI"; return
-  fi
-  local user pwd auth=${ELCHI_MONGO_AUTH_SOURCE:-admin}
-  user=$(sec ELCHI_MONGO_USERNAME); pwd=$(sec ELCHI_MONGO_PASSWORD)
-  if render::_ha; then
-    printf 'mongodb://%s:%s@%s/?authSource=%s&replicaSet=%s' \
-      "$user" "$pwd" "$(render::_mongo_member_hosts)" "$auth" "${ELCHI_MONGO_REPLICASET:-elchi-rs}"
-    return
-  fi
-  printf 'mongodb://%s:%s@%s:%s/?authSource=%s' "$user" "$pwd" "$SVC_MONGO" "$PORT_MONGO" "$auth"
+  local -a t; mapfile -t t < <(render::_mongo_target)
+  settings::mongo_uri "${t[2]}" "${t[3]}" "${t[0]}" "${t[1]}"
 }
 
 # render::_vm_url — VictoriaMetrics' base URL: the stack's own service, or
@@ -225,22 +230,12 @@ render::config_prod() {
   versions_list=$(render::_versions_list)
   cp_port=$(( PORT_CONTROL_PLANE_BASE + slot ))
 
-  local mongo_user mongo_pwd jwt mongo_replset='' auth_mech
-  mongo_user=$(sec ELCHI_MONGO_USERNAME); mongo_pwd=$(sec ELCHI_MONGO_PASSWORD)
+  local -a t; mapfile -t t < <(render::_mongo_target)
+  [ "${#t[@]}" = 4 ] || die "the database's address is not complete"
+  local mongo_hosts=${t[0]} mongo_replset=${t[1]} mongo_user=${t[2]} mongo_pwd=${t[3]} jwt auth_mech
   jwt=$(sec ELCHI_JWT_SECRET)
   if [ "${ELCHI_MONGO_MODE:-local}" = "external" ]; then auth_mech=${ELCHI_MONGO_AUTH_MECHANISM:-}
   else auth_mech=${ELCHI_MONGO_AUTH_MECHANISM:-SCRAM-SHA-1}; fi
-  local mongo_hosts=$SVC_MONGO
-  if [ "${ELCHI_MONGO_MODE:-local}" = "external" ]; then
-    mongo_hosts=${ELCHI_MONGO_HOSTS:-$SVC_MONGO}
-    mongo_replset=${ELCHI_MONGO_REPLICASET:-}
-    mongo_user=${ELCHI_MONGO_USERNAME:-$mongo_user}
-    mongo_pwd=${ELCHI_MONGO_PASSWORD:-$mongo_pwd}
-  elif render::_ha; then
-    # HA: 3-member replica set across elchi-mongo-1..N (ports embedded).
-    mongo_hosts=$(render::_mongo_member_hosts)
-    mongo_replset=${ELCHI_MONGO_REPLICASET:-elchi-rs}
-  fi
 
   local vm_url
   vm_url=$(render::_vm_url)
@@ -296,8 +291,8 @@ CONTROL_PLANE_PORT: ${cp_port}
 # # CONTROL_PLANE_ID: ""
 
 MONGODB_HOSTS: "${mongo_hosts}"
-MONGODB_USERNAME: "${mongo_user}"
-MONGODB_PASSWORD: "${mongo_pwd}"
+MONGODB_USERNAME: "$(settings::yq "$mongo_user")"
+MONGODB_PASSWORD: "$(settings::yq "$mongo_pwd")"
 MONGODB_DATABASE: "${ELCHI_MONGO_DATABASE:-elchi}"
 MONGODB_SCHEME: "${ELCHI_MONGO_SCHEME:-mongodb}"
 MONGODB_PORT: "${ELCHI_MONGO_PORT:-27017}"
@@ -311,7 +306,7 @@ MONGODB_AUTH_MECHANISM: "${auth_mech}"
 # reads a service's error rate per minute there.
 VICTORIAMETRICS_URL: "${vm_url}"
 
-CLICKHOUSE_URI: "${clickhouse_uri}"
+CLICKHOUSE_URI: "$(settings::yq "$clickhouse_uri")"
 CLICKHOUSE_DATABASE: "${ELCHI_CLICKHOUSE_DATABASE:-elchi}"
 # The edges' ClickHouse (UI default DSN for elchi-shield / elchi-ai-gateway):
 # the elchi_edge user on the host's native port, which the operator makes
@@ -1437,8 +1432,10 @@ until mongosh --quiet --eval 'rs.status().ok' >/dev/null 2>&1; do
   sleep 3
 done
 until mongosh --quiet --eval 'db.hello().isWritablePrimary' 2>/dev/null | grep -q true; do sleep 2; done
-mongosh --quiet --eval 'try { db.getSiblingDB("admin").createUser({user:"${root_user}",pwd:"${root_pwd}",roles:["root"]}); print("root-created") } catch(e) { print("root-skip:"+(e.codeName||e.message)) }'
-mongosh --quiet -u '${root_user}' -p '${root_pwd}' --authenticationDatabase admin --eval 'var a=db.getSiblingDB("admin"); if (a.getUser("${user}")==null) { a.createUser({user:"${user}",pwd:"${pwd}",roles:[{role:"readWrite",db:"${db}"},{role:"dbAdmin",db:"${db}"},{role:"clusterMonitor",db:"admin"}]}); print("app-created") } else { print("app-exists") }'
+# In the environment, not as arguments: those are in the process list.
+export ELCHI_ROOT='${root_user}' ELCHI_ROOT_PWD='${root_pwd}' ELCHI_APP='${user}' ELCHI_APP_PWD='${pwd}'
+mongosh --quiet --eval 'try { db.getSiblingDB("admin").createUser({user:process.env.ELCHI_ROOT,pwd:process.env.ELCHI_ROOT_PWD,roles:["root"]}); print("root-created") } catch(e) { print("root-skip:"+(e.codeName||e.message)) }'
+mongosh --quiet --eval 'var a=db.getSiblingDB("admin"); a.auth(process.env.ELCHI_ROOT, process.env.ELCHI_ROOT_PWD); if (a.getUser(process.env.ELCHI_APP)==null) { a.createUser({user:process.env.ELCHI_APP,pwd:process.env.ELCHI_APP_PWD,roles:[{role:"readWrite",db:"${db}"},{role:"dbAdmin",db:"${db}"},{role:"clusterMonitor",db:"admin"}]}); print("app-created") } else { print("app-exists") }'
 echo "elchi mongo HA bootstrap complete"
 wait \$MPID
 EOF

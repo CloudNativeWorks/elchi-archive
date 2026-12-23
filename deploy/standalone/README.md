@@ -127,10 +127,25 @@ needs it as well. The preflight warns; `ELCHI_REQUIRE_TIMESYNC=1` makes it stop.
 `install.sh` writes its settings to `/etc/elchi/settings.env` (root only: an
 external database's address is among them). A re-run, `upgrade.sh` and
 `elchi-stack add-node` take from there what they are not told; a flag given
-empty (`--hostnames=`) goes back to the default. Who may talk to the backend
-(`--service-auth=`, `--agent-auth=`, `--proxy-auth=`, `elchi-stack auth-mode`)
-and a JWT rotation under way are in `secrets.env` and stay too. Versions are the
-one thing a plain `install.sh` moves: use `upgrade.sh`.
+empty (`--hostnames=`) goes back to the default. Versions are the one thing a
+plain `install.sh` moves: use `upgrade.sh`.
+
+Without that file (an installation of an earlier installer) the settings are
+read from what is installed; what cannot be read back stops the run, which names
+it and how to give it. A run never changes the database, TLS, GSLB, ClickHouse,
+VictoriaMetrics or an auth mode without being asked: it stops and says so.
+
+The database is one address: a new `--mongo-uri=`, `--mongo-hosts=` or
+`--mongo=local` replaces every part of the one before (user, database, TLS,
+replica set, login database), for the backend and the collector alike. What the
+address names (`/database`, `tls=`, `authSource=`, ...) counts unless a flag of
+its own is given.
+
+Who may talk to the backend (`--service-auth=`, `--agent-auth=`,
+`--proxy-auth=`, `elchi-stack auth-mode`) and a JWT rotation under way are in
+`secrets.env` and stay too. `enforce` refuses who does not identify itself, so it is
+set as the last step, after every node was seen running this
+version; otherwise the run ends with the mode as it was.
 
 ---
 
@@ -389,9 +404,8 @@ the version flags.
 Forgot which flags the cluster was installed with (`--gslb-zone`,
 versions, `--tls` mode, ...)? Every install/upgrade invocation is
 recorded — secrets redacted — at **`/etc/elchi/install-command`** on M1;
-the upgrade entries are followed by the fully-resolved `install.sh`
-line upgrade.sh composed from `topology.full.yaml`, which is the
-complete answer to "how is this cluster configured".
+the settings in force are in `/etc/elchi/settings.env` (root only, with
+credentials), the versions in `topology.full.yaml`.
 
 ```bash
 # Bump the UI only — backend / envoy / coredns are kept as-is.

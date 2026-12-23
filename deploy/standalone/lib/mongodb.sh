@@ -339,8 +339,8 @@ mongodb::eval_root() {
   local js=$1 user pwd out
   user=$(grep '^MONGO_ROOT_USERNAME=' "${ELCHI_MONGO}/root.env" | cut -d= -f2-)
   pwd=$(grep  '^MONGO_ROOT_PASSWORD=' "${ELCHI_MONGO}/root.env" | cut -d= -f2-)
-  out=$(mongodb::_mongosh --quiet --host 127.0.0.1 --port 27017 \
-          -u "$user" -p "$pwd" --authenticationDatabase admin --eval "$js" 2>&1) || {
+  out=$(ELCHI_MONGOSH_USER=$user ELCHI_MONGOSH_PWD=$pwd mongodb::_mongosh --quiet --host 127.0.0.1 --port 27017 \
+          --eval "${MONGOSH_LOGIN}${js}" 2>&1) || {
     printf '%s\n' "$out" >&2
     return 1
   }
@@ -431,18 +431,15 @@ mongodb::bootstrap_auth() {
   log::info "creating mongo root + app users (first run)"
   # `use admin;` doesn't work in mongosh 2.x --eval mode — getSiblingDB
   # is the deterministic form.
-  mongodb::eval_noauth "
+  ELCHI_MONGOSH_USER=$root_user ELCHI_MONGOSH_PWD=$root_pwd ELCHI_MONGOSH_APP=$app_user ELCHI_MONGOSH_APP_PWD=$app_pwd mongodb::eval_noauth "
+    ${MONGOSH_ENV}
     var adminDb = db.getSiblingDB('admin');
-    if (!adminDb.getUser('${root_user}')) {
-      adminDb.createUser({user: '${root_user}', pwd: '${root_pwd}', roles: [{role: 'root', db: 'admin'}]});
-    } else {
-      adminDb.changeUserPassword('${root_user}', '${root_pwd}');
-    }
-    if (!adminDb.getUser('${app_user}')) {
-      adminDb.createUser({user: '${app_user}', pwd: '${app_pwd}', roles: [{role: 'readWrite', db: '${db_name}'}, {role: 'dbAdmin', db: '${db_name}'}]});
-    } else {
-      adminDb.changeUserPassword('${app_user}', '${app_pwd}');
-    }
+    var ensure = function (user, pwd, roles) {
+      if (!adminDb.getUser(user)) { adminDb.createUser({user: user, pwd: pwd, roles: roles}); }
+      else { adminDb.changeUserPassword(user, pwd); }
+    };
+    ensure(e('ELCHI_MONGOSH_USER'), e('ELCHI_MONGOSH_PWD'), [{role: 'root', db: 'admin'}]);
+    ensure(e('ELCHI_MONGOSH_APP'), e('ELCHI_MONGOSH_APP_PWD'), [{role: 'readWrite', db: '${db_name}'}, {role: 'dbAdmin', db: '${db_name}'}]);
     print('EVAL_OK');
   " || die "failed to bootstrap mongo users"
 
