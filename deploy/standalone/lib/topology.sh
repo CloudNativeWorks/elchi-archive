@@ -54,7 +54,7 @@ readonly ELCHI_PORT_ENVOY_INTERNAL=8080            # plaintext loopback listener
                                                     # backend + CoreDNS reach the elchi
                                                     # API through this without TLS)
 readonly ELCHI_PORT_COREDNS=53                     # fixed
-readonly ELCHI_PORT_COREDNS_WEBHOOK=8053           # fixed, loopback
+readonly ELCHI_PORT_COREDNS_WEBHOOK=8053           # fixed; every controller calls every node
 # ClickHouse — columnar store for the elchi-collector event stream.
 readonly ELCHI_PORT_CLICKHOUSE_NATIVE=9000         # native TCP (clients + distributed)
 readonly ELCHI_PORT_CLICKHOUSE_HTTP=8123           # HTTP (used only for the /ping probe)
@@ -192,6 +192,100 @@ topology::is_clickhouse_node() {
   esac
 }
 
+# topology::set_cluster_field <key> <value> — change one existing value.
+topology::set_cluster_field() {
+  local topo="${ELCHI_ETC}/topology.full.yaml"
+  sed "s/^  $1: .*/  $1: $2/" "$topo" > "${topo}.tmp"
+  chmod 0644 "${topo}.tmp"
+  mv -f "${topo}.tmp" "$topo"
+}
+
+# topology::_csv <list> — "a, b" as "a,b". Readers of the topology take the
+# first word of a line, so a space would lose the rest of the list.
+topology::_csv() { csv_split "$1" | paste -sd, -; }
+
+# topology::cluster_field <key> [file] — one value of the `cluster:` block,
+# empty when the key (or the file) is missing.
+topology::cluster_field() {
+  local key=$1 file=${2:-${ELCHI_ETC}/topology.full.yaml}
+  [ -f "$file" ] || return 0
+  awk -v k="${key}:" '/^cluster:/{f=1; next} f && /^[a-zA-Z]/{exit}
+                      f && $1 == k {print $2; exit}' "$file"
+}
+
+# topology::looks_like_ip <value> — written as an address, not as a host name.
+topology::looks_like_ip() { [[ "$1" == *:* || "$1" =~ ^[0-9./]+$ ]]; }
+
+# topology::canonical_source <address|cidr> — the one spelling every reader
+# compares: IPv6 lower case and compressed (RFC 5952), host bits cleared, no
+# /32 or /128. Fails on everything else. Refused although some tools take
+# them, because they read them differently: leading zeros (octal), an IPv4
+# address inside IPv6, the unspecified address, and /0, which is everybody.
+topology::canonical_source() {
+  local ip=${1%/*} len='' i n=0 out=''
+  if [[ "$1" == */* ]]; then
+    len=${1##*/}
+    [[ "$len" =~ ^[1-9][0-9]{0,2}$ ]] || return 1
+  fi
+
+  local o='(0|[1-9][0-9]{0,2})'
+  if [[ "$ip" =~ ^$o\.$o\.$o\.$o$ ]]; then
+    [ "${len:=32}" -le 32 ] || return 1
+    for i in "${BASH_REMATCH[@]:1}"; do
+      [ "$i" -le 255 ] || return 1
+      n=$(( n << 8 | i ))
+    done
+    n=$(( n & (0xffffffff << (32 - len)) ))
+    [ "$n/$len" != 0/32 ] || return 1
+    printf '%d.%d.%d.%d' $(( n >> 24 & 255 )) $(( n >> 16 & 255 )) $(( n >> 8 & 255 )) $(( n & 255 ))
+    [ "$len" = 32 ] || printf '/%d' "$len"
+    printf '\n'
+    return 0
+  fi
+
+  [[ "$ip" == *:* && "$ip" != *:::* && "$ip" != *::*::* ]] || return 1
+  [ "${len:=128}" -le 128 ] || return 1
+  local head=$ip tail=''
+  local -a g t
+  [[ "$ip" != *::* ]] || { head=${ip%%::*}; tail=${ip#*::}; }
+  [[ "$head$tail" != :* && "$head" != *: && "$tail" != :* && "$tail" != *: ]] || return 1
+  IFS=: read -ra g <<<"$head"
+  IFS=: read -ra t <<<"$tail"
+  if [[ "$ip" == *::* ]]; then
+    [ $(( ${#g[@]} + ${#t[@]} )) -le 7 ] || return 1
+    while [ $(( ${#g[@]} + ${#t[@]} )) -lt 8 ]; do g+=(0); done
+    g+=(${t[@]+"${t[@]}"})
+  fi
+  [ "${#g[@]}" -eq 8 ] || return 1
+  for i in 0 1 2 3 4 5 6 7; do
+    [[ "${g[i]}" =~ ^[0-9a-fA-F]{1,4}$ ]] || return 1
+    n=$(( 16 * (i + 1) - len )); [ "$n" -gt 0 ] || n=0; [ "$n" -lt 16 ] || n=16
+    g[i]=$(( 16#${g[i]} & (0xffff << n) & 0xffff ))
+  done
+  if [ $(( g[0] | g[1] | g[2] | g[3] | g[4] )) = 0 ]; then
+    # ::ffff:a.b.c.d and ::a.b.c.d
+    [ "${g[5]}" != 65535 ] && { [ "${g[5]}" != 0 ] || [ "${g[6]}" = 0 ]; } || return 1
+    [ $(( g[5] | g[6] | g[7] )) != 0 ] || [ "$len" -lt 128 ] || return 1
+  fi
+  # The longest run of two or more zero groups becomes "::"; the first of equals.
+  local at=-1 best=1 run=0
+  for i in 0 1 2 3 4 5 6 7; do
+    [ "${g[i]}" = 0 ] && run=$(( run + 1 )) || run=0
+    [ "$run" -le "$best" ] || { best=$run; at=$(( i - run + 1 )); }
+  done
+  i=0
+  while [ "$i" -lt 8 ]; do
+    if [ "$i" = "$at" ]; then
+      out+=::; i=$(( i + best ))
+    else
+      [[ -z "$out" || "$out" == *: ]] || out+=:
+      out+=$(printf '%x' "${g[i]}"); i=$(( i + 1 ))
+    fi
+  done
+  [ "$len" = 128 ] || out+=/$len
+  printf '%s\n' "$out"
+}
+
 # ----- port allocation ----------------------------------------------------
 # Controller is a singleton per node — fixed REST/gRPC ports.
 topology::alloc_controller_port() {
@@ -240,6 +334,12 @@ topology::compute() {
   mapfile -t nodes < <(topology::parse_nodes "$nodes_csv")
   local node_count=${#nodes[@]}
   [ "$node_count" -ge 1 ] || die "at least one node required"
+  # A resolver reads 010.0.0.1 as 8.0.0.1.
+  local n
+  for n in "${nodes[@]}"; do
+    ! topology::looks_like_ip "$n" || { [[ "$n" != */* ]] && topology::canonical_source "$n" >/dev/null; } \
+      || die "--nodes: '${n}' is not an IP address (write it without leading zeros)"
+  done
 
   local -a variants
   mapfile -t variants < <(csv_split "$variants_csv")
@@ -287,6 +387,57 @@ topology::compute() {
 
   install -d -m 0755 "$ELCHI_ETC"
 
+  # bridge_guard — are the services' own gRPC paths (/bridge.*) refused on
+  # the public listener? "on" for a new cluster. A topology written by an
+  # installer without the key means backends that still dial the public
+  # address: "pending" until every node runs the new config (install.sh
+  # orchestrate_close_bridge); a run that failed half-way stays pending.
+  local bridge_guard=on
+  if [ -f "$topo" ]; then
+    bridge_guard=$(topology::cluster_field bridge_guard "$topo")
+    [ "$bridge_guard" = "on" ] || bridge_guard=pending
+  fi
+  # firewall — who manages the hosts' firewall:
+  #   managed    this installer (a new installation)
+  #   manual     the operator (--no-firewall), until --firewall
+  #   legacy     an installation from before this key: rules are added, the
+  #              old wide ones stay, because they may be the operator's
+  #   narrowing  --firewall on an existing installation: the old wide rules
+  #              are removed on every node; "managed" when none is left
+  #              (firewall::settle)
+  # firewall_round names one such narrowing: a node starts its list of ports
+  # when the round is new to it, and never twice for the same one.
+  local firewall=managed firewall_round=''
+  if [ -f "$topo" ]; then
+    firewall=$(topology::cluster_field firewall "$topo")
+    # An operator who once installed with --no-firewall is on record.
+    if [ -z "$firewall" ]; then
+      firewall=legacy
+      ! grep -qE '^[^#].* --no-firewall( |$)' "${ELCHI_ETC}/install-command" 2>/dev/null \
+        || firewall=manual
+    fi
+    firewall_round=$(topology::cluster_field firewall_round "$topo")
+  fi
+  case "${ELCHI_NO_FIREWALL:-}" in
+    1) firewall=manual ;;
+    0) case "$firewall" in
+         managed|narrowing) ;;
+         *) firewall=narrowing; firewall_round=$(date +%s%N) ;;
+       esac ;;
+  esac
+  # --cluster-sources survives upgrade / add-node / reruns that omit it.
+  local cluster_sources=${ELCHI_CLUSTER_SOURCES:-}
+  [ -n "$cluster_sources" ] || [ ! -f "$topo" ] \
+    || cluster_sources=$(topology::cluster_field cluster_sources "$topo")
+  [ "$cluster_sources" != "none" ] || cluster_sources=''
+  local src out=''
+  while IFS= read -r src; do
+    [ -n "$src" ] || continue
+    out+=$(topology::canonical_source "$src"), \
+      || die "--cluster-sources: '${src}' is not an IP address or CIDR (no leading zeros, no /0)"
+  done < <(csv_split "$cluster_sources")
+  cluster_sources=${out%,}
+
   {
     printf 'cluster:\n'
     printf '  size: %d\n' "$node_count"
@@ -304,10 +455,10 @@ topology::compute() {
     # original NS records / region directives — silently breaking
     # public DNS for any operator who passed --gslb-nameservers at
     # install time.
-    printf '  gslb_nameservers: %s\n'   "${ELCHI_GSLB_NAMESERVERS:-}"
-    printf '  gslb_regions: %s\n'       "${ELCHI_GSLB_REGIONS:-}"
-    printf '  gslb_forwarders: %s\n'    "${ELCHI_GSLB_FORWARDERS:-}"
-    printf '  gslb_static_records: %s\n' "${ELCHI_GSLB_STATIC_RECORDS:-}"
+    printf '  gslb_nameservers: %s\n'   "$(topology::_csv "${ELCHI_GSLB_NAMESERVERS:-}")"
+    printf '  gslb_regions: %s\n'       "$(topology::_csv "${ELCHI_GSLB_REGIONS:-}")"
+    printf '  gslb_forwarders: %s\n'    "$(topology::_csv "${ELCHI_GSLB_FORWARDERS:-}")"
+    printf '  gslb_static_records: %s\n' "$(topology::_csv "${ELCHI_GSLB_STATIC_RECORDS:-}")"
     printf '  gslb_ttl: %s\n'           "${ELCHI_GSLB_TTL:-300}"
     printf '  gslb_sync_interval: %s\n' "${ELCHI_GSLB_SYNC_INTERVAL:-1m}"
     printf '  gslb_timeout: %s\n'       "${ELCHI_GSLB_TIMEOUT:-4s}"
@@ -317,7 +468,7 @@ topology::compute() {
     # silently per node. Persisting here keeps upgrade.sh / add-node
     # reruns honest.
     printf '  internal_communication: %s\n' "${ELCHI_INTERNAL_COMMUNICATION:-false}"
-    printf '  cors_origins: %s\n'       "${ELCHI_CORS_ALLOWED_ORIGINS:-*}"
+    printf '  cors_origins: %s\n'       "$(topology::_csv "${ELCHI_CORS_ALLOWED_ORIGINS:-*}")"
     printf '  jwt_access_duration: %s\n'  "${ELCHI_JWT_ACCESS_TOKEN_DURATION:-1h}"
     printf '  jwt_refresh_duration: %s\n' "${ELCHI_JWT_REFRESH_TOKEN_DURATION:-5h}"
     printf '  log_level: %s\n'          "${ELCHI_LOG_LEVEL:-info}"
@@ -331,13 +482,20 @@ topology::compute() {
     # Extra TLS SANs the operator supplied at install time. Re-applied
     # on every rerun so a node added later still gets the same cert
     # coverage (re-issuance would otherwise drop SANs).
-    printf '  hostnames: %s\n'          "${ELCHI_HOSTNAMES:-}"
+    printf '  hostnames: %s\n'          "$(topology::_csv "${ELCHI_HOSTNAMES:-}")"
     # elchi-collector / ClickHouse feature state — persisted so
     # upgrade.sh / add-node reruns reconstruct the same install shape
     # (whether the collector is on, and whether ClickHouse is local or
     # an operator-supplied external endpoint).
     printf '  install_collector: %s\n' "${ELCHI_INSTALL_COLLECTOR:-1}"
     printf '  clickhouse_mode: %s\n'    "${ELCHI_CLICKHOUSE_MODE:-local}"
+    printf '  bridge_guard: %s\n'       "$bridge_guard"
+    printf '  firewall: %s\n'           "$firewall"
+    printf '  firewall_round: %s\n'     "$firewall_round"
+    # Who the host firewall lets reach the cluster ports (lib/firewall.sh):
+    # the addresses the nodes call each other from, plus the operator's.
+    printf '  node_sources: %s\n'       "${ELCHI_NODE_SOURCES:-}"
+    printf '  cluster_sources: %s\n'    "$cluster_sources"
     printf 'versions:\n'
     printf '  ui: %s\n' "${ELCHI_UI_VERSION:-}"
     printf '  envoy: %s\n' "${ELCHI_ENVOY_VERSION:-}"

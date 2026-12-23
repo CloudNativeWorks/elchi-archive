@@ -74,6 +74,8 @@ NEW_COLLECTOR_VERSION=""
 NEW_MONGO_VERSION=""
 NEW_GRAFANA_USER=""
 NEW_GRAFANA_PASSWORD=""
+NEW_CLUSTER_SOURCES=""
+FIREWALL_FLAG=""
 PRUNE_VERSIONS=""
 PRUNE_MISSING=0
 SKIP_HEALTH_GATE=0
@@ -130,6 +132,10 @@ Op-mode:
                                        debian → unattended-upgrade
                                        rhel   → dnf upgrade-minimal --security
   --no-upgrade-os                   explicit opt-out (matches default)
+  --firewall | --no-firewall        who manages the hosts' firewall from now
+                                     on (see install.sh --help)
+  --cluster-sources=<csv>           extra IPs / CIDRs allowed to the cluster
+                                     ports (see install.sh --help)
   -h | --help
 
 Examples:
@@ -180,6 +186,8 @@ while [ "$#" -gt 0 ]; do
     # takes the flag, so anyone scripting both reached for it here too and
     # got a hard `unknown flag` + exit 2.
     --non-interactive)                    : ;;
+    --cluster-sources=*)                  NEW_CLUSTER_SOURCES=${1#*=} ;;
+    --firewall|--no-firewall)             FIREWALL_FLAG=$1 ;;
     --upgrade-os)                         UPGRADE_OS=1 ;;
     --no-upgrade-os)                      UPGRADE_OS=0 ;;
     -h|--help)                            print_usage; exit 0 ;;
@@ -511,13 +519,21 @@ fi
 # OS patch flag: install.sh defaults to --no-upgrade-os, so we only
 # need to forward when the operator opted in via --upgrade-os here.
 [ "$UPGRADE_OS" = "1" ]          && cmd+=(--upgrade-os)
+[ -n "$FIREWALL_FLAG" ]          && cmd+=("$FIREWALL_FLAG")
+[ -n "$NEW_CLUSTER_SOURCES" ]    && cmd+=(--cluster-sources="$NEW_CLUSTER_SOURCES")
 [ -n "${ELCHI_SSH_USER:-}" ]     && cmd+=(--ssh-user="$ELCHI_SSH_USER")
 [ -n "${ELCHI_SSH_KEY:-}" ]      && cmd+=(--ssh-key="$ELCHI_SSH_KEY")
 [ -n "${ELCHI_SSH_PORT:-}" ]     && cmd+=(--ssh-port="$ELCHI_SSH_PORT")
 
 log::step "Re-running install.sh with merged version set"
 log::info "executing: ${cmd[*]}"
-if ! "${cmd[@]}"; then
+install_rc=0
+complete_file=$(mktemp)
+ELCHI_COMPLETE_FILE=$complete_file "${cmd[@]}" || install_rc=$?
+complete=$(cat "$complete_file"); rm -f "$complete_file"
+# 3 with the file written: complete, but a firewall rule was refused. The gate
+# and the summary below still have to run; this script ends with the same code.
+if [ "$install_rc" != 0 ] && [ "$install_rc/$complete" != 3/complete ]; then
   die "install.sh re-run failed — investigate above output, no pruning attempted"
 fi
 
@@ -788,3 +804,7 @@ upgrade::print_summary
 
 _final_removed=("${REMOVED_VARIANTS[@]}" "${ORPHAN_VARIANTS[@]}")
 log::info "added: ${ADDED_VARIANTS[*]:-<none>} | kept: ${KEPT_VARIANTS[*]:-<none>} | removed: ${_final_removed[*]:-<none>}"
+if [ "$install_rc" != 0 ]; then
+  log::err "a firewall rule is missing (named by the installer above) — correct it and upgrade again"
+  exit "$install_rc"
+fi

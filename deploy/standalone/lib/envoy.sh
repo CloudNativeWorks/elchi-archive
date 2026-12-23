@@ -8,7 +8,8 @@
 #       - plaintext when ELCHI_TLS_ENABLED=false (matches Helm's bare envoy-service:8080)
 #   * One INTERNAL listener (127.0.0.1:${ELCHI_PORT_ENVOY_INTERNAL}, fixed 8080)
 #       - always plaintext
-#       - serves the SAME routes as the public listener
+#       - serves the public listener's routes plus /bridge.* (the
+#         services' own gRPC, refused on the public one)
 #       - this is what Helm's `ELCHI_INTERNAL_ADDRESS_PORT` and the CoreDNS
 #         GSLB plugin's `endpoint http://envoy-service:8080` connect to
 #         (backend's internal-to-internal calls must NOT cross TLS)
@@ -130,8 +131,7 @@ EOF
   # old cert kept being served from memory indefinitely. Missing files
   # are skipped by the fingerprint loop, so plaintext installs are
   # unaffected.
-  systemd::install_and_apply elchi-envoy.service "$ENVOY_CONFIG" \
-    "${ELCHI_TLS}/server.crt" "${ELCHI_TLS}/server.key"
+  envoy::apply
 
   # Probe whichever the public listener is — TLS or plaintext, but
   # always on ELCHI_PORT.
@@ -144,6 +144,12 @@ EOF
       || die "envoy clickhouse listener did not come up on :${ELCHI_PORT_CLICKHOUSE_PROXY}"
   fi
   log::ok "Envoy running on :${ELCHI_PORT:-443} (public) + 127.0.0.1:${ELCHI_PORT_ENVOY_INTERNAL} (internal)"
+}
+
+# envoy::apply — (re)start Envoy when its unit, config or cert changed.
+envoy::apply() {
+  systemd::install_and_apply elchi-envoy.service "$ENVOY_CONFIG" \
+    "${ELCHI_TLS}/server.crt" "${ELCHI_TLS}/server.key"
 }
 
 # ----- bootstrap rendering ------------------------------------------------
@@ -246,6 +252,9 @@ envoy::_emit_listener_public() {
           stat_prefix: ingress_public
           codec_type: AUTO
           use_remote_address: true
+          # The public API echoes a caller's X-Request-Id and records it in the
+          # audit log; Envoy would replace it on a public listener.
+          preserve_external_request_id: true
           http2_protocol_options:
             connection_keepalive:
               interval: 30s
@@ -254,8 +263,9 @@ envoy::_emit_listener_public() {
           request_timeout: 0s
 EOF
 
+  envoy::_emit_early_headers
   envoy::_emit_access_log
-  envoy::_emit_route_config "${variants[@]}"
+  envoy::_emit_route_config public "${variants[@]}"
   envoy::_emit_http_filters
 
   if [ "$tls_enabled" = "true" ]; then
@@ -278,7 +288,8 @@ EOF
 # component on this same node that needs to reach the elchi API
 # *internally* (the backend's own service-to-service calls reading
 # ELCHI_INTERNAL_ADDRESS_PORT, the GSLB CoreDNS plugin) connects here.
-# The route + cluster set is identical to the public listener.
+# The route + cluster set is the public listener's, plus /bridge.*: the
+# services' own gRPC, which only this listener answers.
 envoy::_emit_listener_internal() {
   local -a variants=("$@")
 
@@ -303,9 +314,34 @@ envoy::_emit_listener_internal() {
           request_timeout: 0s
 EOF
 
+  envoy::_emit_early_headers
   envoy::_emit_access_log
-  envoy::_emit_route_config "${variants[@]}"
+  envoy::_emit_route_config internal "${variants[@]}"
   envoy::_emit_http_filters
+}
+
+# envoy::_bridge_closed — is /bridge.* refused on the public listener?
+# "pending" is the one case it is not: an upgrade from an installer whose
+# backends still dial the public address, until the last node runs the new
+# config (install.sh orchestrate_close_bridge).
+envoy::_bridge_closed() {
+  [ "$(topology::cluster_field bridge_guard)" != "pending" ]
+}
+
+envoy::_emit_early_headers() {
+  cat <<'EOF'
+          # The caller never picks the instance: a client's x-target-cluster is
+          # dropped before the first route lookup, so the only value the
+          # routes below ever match is the one the registry's ext_proc sets.
+          # (request_headers_to_remove and a header_mutation HTTP filter both
+          # run after that lookup.)
+          early_header_mutation_extensions:
+          - name: envoy.http.early_header_mutation.header_mutation
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
+              mutations:
+              - remove: x-target-cluster
+EOF
 }
 
 # Helm's full access_log line — matches charts/envoy/templates/configmap.yaml:33
@@ -342,7 +378,11 @@ EOF
 # and the registry emits it back as the `x-target-cluster` header on
 # routed requests. Envoy's match here is byte-for-byte equal to the
 # cluster name.
+#
+# envoy::_emit_route_config <public|internal> <variant>...
 envoy::_emit_route_config() {
+  local scope=$1
+  shift 1
   local -a variants=("$@")
 
   cat <<'EOF'
@@ -352,9 +392,22 @@ envoy::_emit_route_config() {
             - name: elchi_services
               domains: ["*"]
               routes:
-              # Backend's controller / control-plane gRPC clients
-              # (pkg/registry/connection.go) dial mainAddress:443 with
-              # REGISTRY_TLS_ENABLED=true. Only THREE bridge services are
+EOF
+
+  if [ "$scope" = "public" ] && envoy::_bridge_closed; then
+    cat <<'EOF'
+              # The services' own gRPC (/bridge.*) carries no credential, so
+              # the public listener refuses all of it: the registry's three
+              # services and the control plane's three, which the catch-all
+              # routes below would reach. The backends use the loopback
+              # listener (lib/backend.sh). MUST stay the first route.
+              - match: {prefix: "/bridge."}
+                direct_response: {status: 403}
+EOF
+  else
+    cat <<'EOF'
+              # The services' own gRPC (/bridge.*): the backends dial this
+              # node's loopback listener. Only THREE bridge services are
               # actually implemented by the registry binary
               # (registry/server/grpc.go:547-557 RegisterControllerRouting/
               # EnvoyRouting/MetricsServiceServer); they need to be pinned
@@ -400,7 +453,17 @@ envoy::_emit_route_config() {
                   max_stream_duration:
                     max_stream_duration: 0s
                     grpc_timeout_header_max: 0s
-              - match: {prefix: "/api/v1/"}
+EOF
+  fi
+
+  # VictoriaMetrics: only the two read endpoints the UI queries. The rest of
+  # /api/v1/ (import, write, admin/tsdb/delete_series, ...) would let anyone
+  # who reaches this port write or delete metrics; it falls through to the
+  # routes below. Same list as the Helm chart's gateway.
+  local vm_path
+  for vm_path in /api/v1/query_range /api/v1/query; do
+    cat <<EOF
+              - match: {path: "${vm_path}"}
                 route: {cluster: victoriametrics-cluster}
                 typed_per_filter_config:
                   envoy.filters.http.cors:
@@ -410,6 +473,10 @@ envoy::_emit_route_config() {
                     allow_headers: "*"
                     max_age: "1728000"
                     expose_headers: "*"
+EOF
+  done
+
+  cat <<'EOF'
               - match: {prefix: "/grafana"}
                 route: {cluster: grafana-cluster}
               - match: {prefix: "/opentelemetry"}
@@ -605,6 +672,10 @@ envoy::_emit_clusters() {
     health_checks:
     - timeout: 1s
       interval: 3s              # 5s → 3s: faster leader-failover detect
+      # Before its first traffic a cluster is checked only every 60 s by
+      # default. The backends may start after Envoy, and they need the
+      # registry through it.
+      no_traffic_interval: 3s
       unhealthy_threshold: 1    # 2 → 1: first failed check ejects (gRPC
                                 # health-check is a passive ping; one
                                 # NOT_SERVING reply is authoritative)

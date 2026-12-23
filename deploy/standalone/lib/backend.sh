@@ -197,7 +197,7 @@ ELCHI_PORT=${port}
 ELCHI_TLS_ENABLED=${tls_enabled}
 ELCHI_PROTO=${proto}
 ELCHI_VERSIONS=[${versions_list}]
-ELCHI_INTERNAL_COMMUNICATION=${ELCHI_INTERNAL_COMMUNICATION:-false}
+ELCHI_INTERNAL_COMMUNICATION=true
 ELCHI_INTERNAL_ADDRESS_PORT=127.0.0.1:${ELCHI_PORT_ENVOY_INTERNAL}
 ELCHI_NAMESPACE=elchi-stack
 ELCHI_JWT_SECRET=${jwt_secret}
@@ -211,23 +211,24 @@ CONTROLLER_PORT=${controller_port_default}
 # Controller gRPC port (Helm default: 50051).
 CONTROLLER_GRPC_PORT=${controller_grpc_default}
 # Registry gRPC port — controller / control-plane CLIENT default. Points
-# at envoy's public listener (mainAddress:${port}, TLS), which routes
-# /bridge.* to registry-cluster (3 endpoints + grpc_health_check, so
-# only the active leader receives traffic). The registry BINARY itself
-# overrides this in registry.env back to ${ELCHI_PORT_REGISTRY_GRPC}
-# so it binds the canonical 1870 — same env key, two layers, last wins.
-REGISTRY_PORT=${port}
+# at this node's loopback Envoy listener, which routes /bridge.* to
+# registry-cluster (every node + grpc_health_check, so only the active
+# leader receives traffic). The registry BINARY binds
+# ${ELCHI_PORT_REGISTRY_GRPC} through its --port flag.
+REGISTRY_PORT=${ELCHI_PORT_ENVOY_INTERNAL}
 # Control-plane gRPC xDS port (Helm default: 18000).
 CONTROL_PLANE_PORT=${control_plane_port_default}
 
 # --- Service discovery ---
-# mainAddress: controller / control-plane gRPC clients dial the public
-# envoy listener (TLS), which leader-pins on registry-cluster. Helm uses
-# a headless k8s service (single registry pod); bare-metal needs the
-# envoy proxy because backend's pkg/registry/connection.go does pick_first
-# with no client-side leader-aware HC.
-REGISTRY_ADDRESS=${main}
-REGISTRY_TLS_ENABLED=true
+# Controller / control-plane gRPC clients dial this node's own Envoy, which
+# leader-pins on registry-cluster. Helm uses a headless k8s service (single
+# registry pod); bare-metal needs the envoy proxy because backend's
+# pkg/registry/connection.go does pick_first with no client-side
+# leader-aware HC. Loopback, not mainAddress: the public listener refuses
+# /bridge.*, and behind a load balancer or NAT it could not tell a node
+# from anybody else.
+REGISTRY_ADDRESS=127.0.0.1
+REGISTRY_TLS_ENABLED=false
 
 # --- Mongo ---
 MONGODB_HOSTS=${mongo_hosts}
@@ -316,7 +317,9 @@ ELCHI_ADDRESS: "${main}"
 ELCHI_PORT: "${port}"
 ELCHI_TLS_ENABLED: "${tls_enabled}"
 ELCHI_VERSIONS: [${versions_list}]
-ELCHI_INTERNAL_COMMUNICATION: "${ELCHI_INTERNAL_COMMUNICATION:-false}"
+# Controller -> control-plane calls (/bridge.*) use this node's loopback
+# Envoy listener; the public one refuses them.
+ELCHI_INTERNAL_COMMUNICATION: "true"
 ELCHI_INTERNAL_ADDRESS_PORT: "127.0.0.1:${ELCHI_PORT_ENVOY_INTERNAL}"
 ELCHI_NAMESPACE: "elchi-stack"
 ELCHI_JWT_SECRET: "${jwt_secret}"
@@ -332,21 +335,21 @@ ELCHI_CORS_ALLOWED_ORIGINS: "${ELCHI_CORS_ALLOWED_ORIGINS:-*}"
 # Without these the binaries fall back to Helm defaults (8099/50051/9090/18000).
 CONTROLLER_PORT: ${controller_rest_port}
 CONTROLLER_GRPC_PORT: ${controller_grpc_port}
-# Controller / control-plane CLIENT default — the public envoy listener
-# (TLS) routes /bridge.* to registry-cluster (leader-pinned via
-# grpc_health_check). Registry binary's bind port is the canonical
-# ${ELCHI_PORT_REGISTRY_GRPC}, overridden in registry.env back to that
-# value so the binary's --port fallback hits 1870.
-REGISTRY_PORT: ${port}
+# Controller / control-plane CLIENT default — this node's loopback Envoy
+# listener routes /bridge.* to registry-cluster (leader-pinned via
+# grpc_health_check). The registry binary binds ${ELCHI_PORT_REGISTRY_GRPC}
+# through its --port flag.
+REGISTRY_PORT: ${ELCHI_PORT_ENVOY_INTERNAL}
 CONTROL_PLANE_PORT: ${control_plane_port}
 
-# Registry service discovery — controller / control-plane dial mainAddress
-# (envoy public listener TLS). Envoy fronts registry-cluster's 3-endpoint
+# Registry service discovery — controller / control-plane dial this node's
+# own Envoy (loopback, plaintext), which fronts registry-cluster's
 # leader-aware HA. Helm has a single registry pod behind a headless service
 # so it skips the proxy; bare-metal needs envoy because backend's
 # pkg/registry/connection.go uses pick_first with no client-side leader HC.
-REGISTRY_ADDRESS: "${main}"
-REGISTRY_TLS_ENABLED: true
+# The public listener refuses /bridge.*.
+REGISTRY_ADDRESS: "127.0.0.1"
+REGISTRY_TLS_ENABLED: false
 
 # Registry HA tunables (commented = backend defaults: 30s lock TTL,
 # 10s renewal, 5m snapshot write, 30s snapshot poll). Uncomment +

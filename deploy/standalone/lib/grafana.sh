@@ -228,8 +228,8 @@ http_port = ${ELCHI_PORT_GRAFANA}
 # Bind all interfaces — the front-door Envoy on every node connects to
 # this Grafana instance over /etc/hosts hostname (which resolves to
 # M1's public/LAN IP), so loopback-only would refuse cross-node and
-# even local /etc/hosts-resolved connections. firewall::open does NOT
-# open :3000 to the public, so the operator's external firewall (or
+# even local /etc/hosts-resolved connections. firewall::open lets
+# only the cluster's nodes in on :3000, so the operator's external firewall (or
 # the in-host firewalld/ufw rules we leave alone) is what keeps 3000
 # off the internet. Grafana's own auth (admin user + password) is the
 # remaining defense layer.

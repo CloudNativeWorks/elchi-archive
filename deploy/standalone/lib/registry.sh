@@ -55,7 +55,7 @@ EnvironmentFile=${conf}/common.env
 EnvironmentFile=${conf}/registry.env
 # --port=${ELCHI_PORT_REGISTRY_GRPC} forces the registry binary to bind
 # the canonical 1870. config-prod.yaml's REGISTRY_PORT is set to the
-# envoy public port (443) for controller / control-plane CLIENTS, and
+# envoy loopback listener (8080) for controller / control-plane CLIENTS, and
 # the backend's viper config layer ONLY reads YAML on bare-metal (env
 # overrides require isKBs=1 to be set, which is k8s-only — see
 # elchi-backend/pkg/config/config.go:18). cmd/registry.go:60 prefers

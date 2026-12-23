@@ -1,0 +1,42 @@
+# Proves what the installers' front Envoy and host firewall let in: renders
+# every topology, runs the configs in the shipped Envoy version in front of
+# stubs, and applies the firewall rules to a real ufw and firewalld.
+name: Check edge
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/standalone/**'
+      - 'deploy/docker/**'
+      - 'tools/edge-*'
+      - 'tools/edge-stub/**'
+      - '.github/workflows/check-edge.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/standalone/**'
+      - 'deploy/docker/**'
+      - 'tools/edge-*'
+      - 'tools/edge-stub/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  edge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Checkout elchi-helm (the chart's gateway)
+        uses: actions/checkout@v5
+        with:
+          repository: CloudNativeWorks/elchi-helm
+          token: ${{ secrets.GH_PAT }}
+          path: elchi-helm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27'
+      - uses: azure/setup-helm@v4
+      - name: Run the proof
+        run: HELM_DIR="$PWD/elchi-helm" bash tools/edge-test.sh all

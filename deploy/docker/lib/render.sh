@@ -173,7 +173,8 @@ render::_clickhouse_uri() {
 # ----- backend config-prod.yaml (per variant) ------------------------------
 # Docker divergences vs standalone (documented in README):
 #   * Service discovery via Swarm DNS, not /etc/hosts.
-#   * Registry client path uses the Envoy INTERNAL plaintext listener
+#   * Every service-to-service call (registry client, controller ->
+#     control-plane) uses the Envoy INTERNAL plaintext listener
 #     (elchi-envoy:8080) instead of the public TLS listener — avoids
 #     propagating the self-signed CA into every backend container while
 #     keeping traffic on the overlay. REGISTRY_TLS_ENABLED=false.
@@ -221,7 +222,9 @@ ELCHI_ADDRESS: "${main}"
 ELCHI_PORT: "${port}"
 ELCHI_TLS_ENABLED: "${tls}"
 ELCHI_VERSIONS: [${versions_list}]
-ELCHI_INTERNAL_COMMUNICATION: "${ELCHI_INTERNAL_COMMUNICATION:-false}"
+# Controller -> control-plane calls (/bridge.*) use the internal listener;
+# the published port refuses them.
+ELCHI_INTERNAL_COMMUNICATION: "true"
 ELCHI_INTERNAL_ADDRESS_PORT: "${SVC_ENVOY}:${PORT_ENVOY_INTERNAL}"
 ELCHI_NAMESPACE: "elchi-stack"
 ELCHI_JWT_SECRET: "${jwt}"
@@ -389,15 +392,29 @@ render::_envoy_listener() {
           stat_prefix: ${stat_prefix}
           codec_type: AUTO
           use_remote_address: true
+          # The public API echoes a caller's X-Request-Id and records it in the
+          # audit log; Envoy would replace it on a public listener.
+          preserve_external_request_id: true
           http2_protocol_options:
             connection_keepalive:
               interval: 30s
               timeout: 10s
           stream_idle_timeout: 90s
           request_timeout: 0s
+          # The caller never picks the instance: a client's x-target-cluster is
+          # dropped before the first route lookup, so the only value the
+          # routes below ever match is the one the registry's ext_proc sets.
+          # (request_headers_to_remove and a header_mutation HTTP filter both
+          # run after that lookup.)
+          early_header_mutation_extensions:
+          - name: envoy.http.early_header_mutation.header_mutation
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation
+              mutations:
+              - remove: x-target-cluster
 EOF
   render::_envoy_access_log
-  render::_envoy_routes
+  render::_envoy_routes "$kind"
   render::_envoy_http_filters
   if [ "$tls" = "true" ]; then
     cat <<EOF
@@ -414,7 +431,9 @@ EOF
   fi
 }
 
+# render::_envoy_routes <public|internal>
 render::_envoy_routes() {
+  local kind=$1
   local -a variants=(); mapfile -t variants < <(render::_variants)
   cat <<'EOF'
           route_config:
@@ -423,13 +442,34 @@ render::_envoy_routes() {
             - name: elchi_services
               domains: ["*"]
               routes:
+EOF
+  if [ "$kind" = "public" ]; then
+    cat <<'EOF'
+              # The services' own gRPC (/bridge.*) carries no credential: the
+              # backends call it on the internal listener, the published port
+              # refuses all of it. Source addresses cannot decide here, the
+              # ingress network masks every caller. MUST stay the first route.
+              - match: {prefix: "/bridge."}
+                direct_response: {status: 403}
+EOF
+  else
+    cat <<'EOF'
               - match: {prefix: "/bridge.ControllerRoutingService/"}
                 route: {cluster: registry-cluster, timeout: 0s, idle_timeout: 0s, max_stream_duration: {max_stream_duration: 0s, grpc_timeout_header_max: 0s}}
               - match: {prefix: "/bridge.EnvoyRoutingService/"}
                 route: {cluster: registry-cluster, timeout: 0s, idle_timeout: 0s, max_stream_duration: {max_stream_duration: 0s, grpc_timeout_header_max: 0s}}
               - match: {prefix: "/bridge.MetricsService/"}
                 route: {cluster: registry-cluster, timeout: 0s, idle_timeout: 0s, max_stream_duration: {max_stream_duration: 0s, grpc_timeout_header_max: 0s}}
-              - match: {prefix: "/api/v1/"}
+EOF
+  fi
+  # VictoriaMetrics: only the two read endpoints the UI queries. The rest of
+  # /api/v1/ (import, write, admin/tsdb/delete_series, ...) would let anyone
+  # who reaches this port write or delete metrics; it falls through to the
+  # routes below. Same list as the Helm chart's gateway.
+  local vm_path
+  for vm_path in /api/v1/query_range /api/v1/query; do
+    cat <<EOF
+              - match: {path: "${vm_path}"}
                 route: {cluster: victoriametrics-cluster}
                 typed_per_filter_config:
                   envoy.filters.http.cors:
@@ -439,6 +479,9 @@ render::_envoy_routes() {
                     allow_headers: "*"
                     max_age: "1728000"
                     expose_headers: "*"
+EOF
+  done
+  cat <<'EOF'
               - match: {prefix: "/grafana"}
                 route: {cluster: grafana-cluster}
               - match: {prefix: "/opentelemetry"}
@@ -567,6 +610,10 @@ EOF
     health_checks:
     - timeout: 1s
       interval: 3s
+      # Before its first traffic a cluster is checked only every 60 s by
+      # default. The backends may start after Envoy, and they need the
+      # registry through it.
+      no_traffic_interval: 3s
       unhealthy_threshold: 1
       healthy_threshold: 1
       grpc_health_check: {}

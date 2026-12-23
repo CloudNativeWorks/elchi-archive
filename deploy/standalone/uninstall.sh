@@ -46,6 +46,8 @@ export DEBIAN_FRONTEND=${DEBIAN_FRONTEND:-noninteractive}
 . "${SCRIPT_DIR}/lib/hosts.sh"
 # shellcheck source=lib/watchdog.sh
 . "${SCRIPT_DIR}/lib/watchdog.sh"
+# shellcheck source=lib/topology.sh
+. "${SCRIPT_DIR}/lib/topology.sh"
 # shellcheck source=lib/firewall.sh
 . "${SCRIPT_DIR}/lib/firewall.sh"
 # shellcheck source=lib/sysctl.sh

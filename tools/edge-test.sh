@@ -1,0 +1,543 @@
+#!/usr/bin/env bash
+# edge-test.sh — proves what the installers' front Envoy and host firewall
+# let in, on a laptop or in CI.
+#
+#   tools/edge-test.sh all          # every step below
+#   tools/edge-test.sh standalone   # render 1 node, 3 nodes, IPv6, external VM: valid, and routed as intended
+#   tools/edge-test.sh swarm        # the same for the Docker Swarm stack, 1 and 3 nodes
+#   tools/edge-test.sh helm         # the same for the Helm chart's gateway, with and without TLS
+#   tools/edge-test.sh upgrade      # an older installation closes /bridge.* only after its last node
+#   tools/edge-test.sh firewall     # real ufw and firewalld: cluster ports for the cluster only
+#
+# Needs: docker, go (builds tools/edge-stub), helm and the sibling elchi-helm
+# checkout (HELM_DIR) for the helm step, network for the firewall step's
+# packages. The routing is not read, it is asked: the rendered config runs in
+# the Envoy version the installer ships, in front of stubs that say who was
+# reached. EDGE_SRC tests another checkout.
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+SRC=${EDGE_SRC:-$HERE}
+HELM_DIR=${HELM_DIR:-$HERE/../elchi-helm}
+WORK=$(mktemp -d); BOXES=()
+cleanup(){ [[ ${#BOXES[@]} -eq 0 ]] || docker rm -f "${BOXES[@]}" >/dev/null 2>&1 || true; rm -rf "$WORK"; }
+trap cleanup EXIT
+pass=0; fail=0
+ok(){ echo "  PASS  $*"; pass=$((pass+1)); }
+bad(){ echo "  FAIL  $*"; fail=$((fail+1)); }
+is(){ # is WHAT WANT GOT
+  if [[ "$3" == "$2" ]]; then ok "$1"; else bad "$1: want '$2', got '$3'"; fi
+}
+like(){ # like WHAT PATTERN GOT
+  # shellcheck disable=SC2053 # a pattern on purpose
+  if [[ "$3" == $2 ]]; then ok "$1"; else bad "$1: want '$2', got '$3'"; fi
+}
+
+ARCH=$(docker version -f '{{.Server.Arch}}')
+ENVOY=$(sed -n 's/.*ELCHI_DEFAULT_ENVOY_VERSION:*=*"*\(v[0-9.]*\).*/\1/p' "$HERE/deploy/standalone/lib/versions.sh" | head -1)
+VARIANTS=elchi-v1.0.0-v0.15.0-envoy1.40.2,elchi-v1.0.0-v0.15.0-envoy1.39.4
+BOX=''
+
+box(){ # box IMAGE [docker args] — a container holding the sources, in $BOX
+  local image=$1; shift
+  BOX=$(docker run -q -d --init --platform "linux/$ARCH" "$@" --entrypoint sleep -u 0 "$image" 3600); BOXES+=("$BOX")
+  docker exec "$BOX" mkdir -p /t
+  COPYFILE_DISABLE=1 tar -C "$SRC" --no-xattrs -cf - deploy | docker exec -i "$BOX" tar -C /t -xf -
+}
+sh_in(){ docker exec -i "$BOX" bash -euo pipefail -s -- "$@"; }
+
+build_stub(){
+  [[ -s $WORK/stub ]] || (cd "$HERE/tools/edge-stub" && GOOS=linux GOARCH=$ARCH CGO_ENABLED=0 GO111MODULE=off go build -o "$WORK/stub" .)
+}
+envoy_box(){
+  build_stub
+  box "envoyproxy/envoy:$1"
+  docker cp -q "$WORK/stub" "$BOX:/t/stub"
+  sh_in <<'IN'
+cp /etc/hosts /t/hosts
+mkdir -p /etc/elchi/tls /etc/envoy-tls
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=test -keyout /etc/elchi/tls/server.key -out /etc/elchi/tls/server.crt 2>/dev/null
+cp /etc/elchi/tls/server.crt /etc/envoy-tls/tls.crt; cp /etc/elchi/tls/server.key /etc/envoy-tls/tls.key
+cat > /t/standalone.sh <<'LIB'
+# The standalone installer's own functions, without systemd.
+set -Eeuo pipefail
+cd /t/deploy/standalone
+getent group elchi >/dev/null || { groupadd elchi; useradd -g elchi elchi; }
+for m in common versions ssh topology secrets dirs systemd victoriametrics clickhouse backend envoy; do [ ! -f lib/$m.sh ] || . lib/$m.sh; done
+mkdir -p "$ELCHI_CONFIG"
+for k in JWT_SECRET MONGO_USERNAME MONGO_PASSWORD CLICKHOUSE_EDGE_PASSWORD; do echo "ELCHI_$k=test"; done > "$ELCHI_ETC/secrets.env"
+LIB
+IN
+}
+
+# route YAML PLAIN_PORT|- "LISTEN PORTS" — run Envoy on YAML; every upstream
+# name gets its own loopback address, every upstream port a stub.
+route(){
+  sh_in "$1" "$3" "${NO_REGISTRY:+1870}" <<'IN'
+yaml=$1; own=" $2 9901 $3 "
+pkill envoy || true; pkill stub || true; while pgrep -x envoy >/dev/null; do sleep 0.1; done
+cat /t/hosts > /etc/hosts; i=1
+for h in $(grep -oE '\baddress: *"?[A-Za-z0-9._-]+' "$yaml" | awk '{print $2}' | tr -d '"' | grep -vE '^[0-9.]+$' | sort -u); do
+  i=$((i+1)); echo "127.0.1.$i $h" >> /etc/hosts
+done
+ports=$(grep -oE 'port_value: *[0-9]+' "$yaml" | awk '{print $2}' | sort -un | while read -r p; do [[ "$own" == *" $p "* ]] || echo "$p"; done | paste -sd, -)
+(/t/stub serve "$ports" >/t/stub.log 2>&1 &)
+(envoy -c "$yaml" --base-id 7 -l warning >/t/envoy.log 2>&1 &)
+for _ in $(seq 100); do pgrep -x envoy >/dev/null && grep -q . /proc/net/tcp && (exec 3<>/dev/tcp/127.0.0.1/${2%% *}) 2>/dev/null && exit 0; sleep 0.2; done
+echo "envoy did not start:"; for f in envoy stub; do tail -n 3 /t/$f.log | cut -c1-300; done; exit 1
+IN
+}
+# ask [-grpc] [-H k:v] URL — "<status> <upstream name>:<port> grpc=<status>"
+ask(){ docker exec "$BOX" bash -c '/t/stub ask "$@" 2>&1 | awk "NR == FNR {n[\$1] = \$2; next} {split(\$2, a, \":\"); if (a[1] in n) \$2 = n[a[1]] \":\" a[2]; print}" /etc/hosts -' _ "$@"; }
+validate(){ # validate WHAT YAML
+  local out
+  if out=$(docker exec "$BOX" envoy --mode validate -c "$2" 2>&1); then ok "$1: envoy accepts the config"; else bad "$1: $(tail -2 <<<"$out")"; fi
+}
+settle(){ # settle URL TARGET WANT — until the registry is healthy and asked
+  local _; for _ in $(seq 60); do [[ $(ask -grpc -H "x-stub-target:$2" "$1/x.Y/Z") == *"$3"* ]] && return 0; sleep 0.5; done
+  bad "the registry's routing decision never took effect on $1"
+}
+
+# What must hold on any front listener.
+# edge WHAT URL UI VM CP_NAME CP CTRL_NAME CTRL
+edge(){
+  local w=$1 u=$2 ui=$3 vm=$4 cpn=$5 cp=$6 cn=$7 c=$8 p
+  settle "$u" "$cpn" "$cp"
+  for p in /api/v1/query_range /api/v1/query; do
+    like "$w: $p reaches the metrics store" "200 $vm grpc=" "$(ask "$u$p?query=up")"
+  done
+  for p in /api/v1/import /api/v1/write /api/v1/admin/tsdb/delete_series /api/v1/query/../import /api/v1/queryx; do
+    like "$w: $p does not" "200 $ui grpc=" "$(ask "$u$p")"
+  done
+  like "$w: a caller cannot name the instance" "200 $ui grpc=" "$(ask -H "x-target-cluster:$cpn" "$u/x")"
+  like "$w: nor over gRPC" "200 $ui grpc=*" "$(ask -grpc -H "x-target-cluster:$cn" "$u/x.Y/Z")"
+  like "$w: nor by sending the header twice" "200 $ui grpc=" "$(ask -H "x-target-cluster:$cpn" -H "X-Target-Cluster:$cpn" "$u/x")"
+  like "$w: a caller's x-request-id is kept (the public API echoes and audits it)" "200 $ui id=caller-7 grpc=" "$(ask -H "x-stub-show-id:1" -H "x-request-id:caller-7" "$u/x")"
+  like "$w: the registry can (control plane)" "200 $cp grpc=0" "$(ask -grpc -H "x-stub-target:$cpn" "$u/envoy.service.discovery.v3.AggregatedDiscoveryService/StreamAggregatedResources")"
+  like "$w: the registry can (controller)" "200 $c grpc=0" "$(ask -grpc -H "x-stub-target:$cn" "$u/x.Y/Z")"
+  like "$w: the registry's choice beats the caller's" "200 $c grpc=0" "$(ask -grpc -H "x-stub-target:$cn" -H "x-target-cluster:$cpn" "$u/x.Y/Z")"
+}
+
+# What the edges send: access logs, metrics, xDS, agent gRPC, GSLB. The last
+# two arguments are the ports of the collector and otel upstreams.
+agents(){ # agents WHAT URL REST CP_NAME CP CTRL_NAME CTRL ALS OTEL
+  like "$1: access logs reach the collector" "200 $8 grpc=0" "$(ask -grpc "$2/envoy.service.accesslog.v3.AccessLogService/StreamAccessLogs")"
+  like "$1: metrics reach otel" "200 $9 grpc=0" "$(ask -grpc "$2/opentelemetry.proto.collector.metrics.v1.MetricsService/Export")"
+  like "$1: GSLB snapshots reach the controller" "200 $3 grpc=" "$(ask "$2/dns/snapshot")"
+  like "$1: agents reach their controller" "200 $7 grpc=0" "$(ask -grpc -H "x-stub-target:$6" "$2/client.CommandService/CommandStream")"
+  like "$1: proxies reach their control plane" "200 $5 grpc=0" "$(ask -grpc -H "x-stub-target:$4" "$2/envoy.service.discovery.v3.AggregatedDiscoveryService/DeltaAggregatedResources")"
+}
+
+# late WHAT YAML PORTS URL CP_NAME CP — a registry that starts after Envoy is
+# used within seconds.
+late(){
+  local _
+  NO_REGISTRY=1 route "$2" - "$3" || { bad "$1: envoy did not start"; return; }
+  sleep 5; docker exec -d "$BOX" /t/stub serve 1870
+  for _ in $(seq 12); do [[ $(ask -grpc -H "x-stub-target:$5" "$4/x.Y/Z") == *"$6"* ]] && { ok "$1: a registry that starts after Envoy is found"; return; }; sleep 1; done
+  bad "$1: a registry that starts after Envoy is not found in 12 s"
+}
+
+# The services' own gRPC: refused on the public listener, whoever asks and
+# whatever the registry would answer; served on the internal one.
+bridge(){ # bridge WHAT PUBLIC INTERNAL REGISTRY CP_NAME CP
+  local s
+  for s in ControllerRoutingService EnvoyRoutingService MetricsService SnapshotService ResourceService PokeService; do
+    like "$1: public listener refuses /bridge.$s" "200 envoy grpc=7" "$(ask -grpc -H "x-stub-target:$5" "$2/bridge.$s/X")"
+  done
+  like "$1: public listener refuses /bridge.* without gRPC" "403 envoy grpc=" "$(ask "$2/bridge.SnapshotService/X")"
+  settle "$3" "$5" "$6"
+  for s in ControllerRoutingService EnvoyRoutingService MetricsService; do
+    like "$1: internal listener takes /bridge.$s to the registry" "200 $4 grpc=0" "$(ask -grpc "$3/bridge.$s/X")"
+  done
+  for s in SnapshotService ResourceService PokeService; do
+    like "$1: internal listener takes /bridge.$s to the control plane" "200 $6 grpc=0" "$(ask -grpc -H "x-stub-target:$5" "$3/bridge.$s/X")"
+  done
+}
+
+# render_standalone "ENV=..." — topology + envoy.yaml + backend configs
+render_standalone(){
+  docker exec "$BOX" bash -c "rm -rf /etc/elchi/topology.full.yaml /etc/elchi/elchi-v*; env ELCHI_BACKEND_VARIANTS=$VARIANTS $1 bash -c '
+    . /t/standalone.sh; topology::compute; envoy::render_bootstrap; backend::render_per_version_configs'" >"$WORK/render.log" 2>&1 \
+    || { bad "render ($1): $(tail -3 "$WORK/render.log")"; return 1; }
+}
+backend_calls(){ # backend_calls WHAT GLOB WANT
+  local got
+  got=$(docker exec "$BOX" bash -c "cat $2" | sed -nE 's/^(REGISTRY_ADDRESS|REGISTRY_PORT|REGISTRY_TLS_ENABLED|ELCHI_INTERNAL_COMMUNICATION|ELCHI_INTERNAL_ADDRESS_PORT)[:=] *"?([^" ]*)"?.*/\1=\2/p' | sort -u | paste -sd' ' -)
+  is "$1: the backends call the internal listener" "$3" "$got"
+}
+
+step_standalone(){
+  echo "== standalone: envoy $ENVOY =="
+  envoy_box "$ENVOY"
+  local y=/etc/elchi/config/envoy.yaml own='ELCHI_INTERNAL_ADDRESS_PORT=127.0.0.1:8080 ELCHI_INTERNAL_COMMUNICATION=true REGISTRY_ADDRESS=127.0.0.1 REGISTRY_PORT=8080 REGISTRY_TLS_ENABLED=false'
+  local nodes names n=''
+  for nodes in 10.0.0.1 10.0.0.1,10.0.0.2,10.0.0.3; do
+    names=n1; [[ $nodes != *,* ]] || names=n1,n2,n3
+    n="standalone, $(tr ',' '\n' <<<"$nodes" | wc -l | tr -d ' ') node(s)"
+    render_standalone "ELCHI_NODES=$nodes ELCHI_NODE_HOSTNAMES=$names ELCHI_MAIN_ADDRESS=elchi.example.com" || continue
+    validate "$n" $y
+    backend_calls "$n" '/etc/elchi/elchi-v*/common.env /etc/elchi/elchi-v*/config-prod.yaml' "$own"
+    route $y - "443 8080 19000" || { bad "$n: envoy did not start"; continue; }
+    local last=${names##*,} cp ctrl
+    cp="$last-controlplane-1.39.4:1991"; ctrl="$last-controller:1960"
+    edge "$n, public" https://127.0.0.1:443 "n*:8081" "n1*:8428" "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl"
+    edge "$n, internal" http://127.0.0.1:8080 "n*:8081" "n1*:8428" "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl"
+    bridge "$n" https://127.0.0.1:443 http://127.0.0.1:8080 '*:1870' "$last-controlplane-1.39.4" "$cp"
+    agents "$n" https://127.0.0.1:443 'n*-controller:1980' "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl" '*:18090' '*:4317'
+    like "$n: every node's :19000 reaches ClickHouse" "200 *:9000 grpc=" "$(ask http://127.0.0.1:19000/)"
+    late "$n" $y "443 8080 19000" http://127.0.0.1:8080 "$last-controlplane-1.39.4" "$cp"
+  done
+  render_standalone "ELCHI_NODES=fd00::1,fd00::2 ELCHI_NODE_HOSTNAMES=n1,n2 ELCHI_MAIN_ADDRESS=fd00::1" \
+    && { validate "standalone, IPv6" $y; backend_calls "standalone, IPv6" '/etc/elchi/elchi-v*/common.env /etc/elchi/elchi-v*/config-prod.yaml' "$own"; }
+  render_standalone "ELCHI_NODES=10.0.0.1 ELCHI_NODE_HOSTNAMES=n1 ELCHI_MAIN_ADDRESS=10.0.0.1 ELCHI_VM_MODE=external ELCHI_VM_ENDPOINT=http://vm.example.com:8428" \
+    && { validate "standalone, external VM" $y
+         is "standalone, external VM: two exact routes per listener" 4 "$(docker exec "$BOX" grep -cE 'match: \{path: "/api/v1/(query|query_range)"\}' $y)"; }
+}
+step_swarm(){
+  echo "== swarm: envoy $ENVOY =="
+  envoy_box "$ENVOY"
+  local n nodes y=/etc/elchi/config/envoy.yaml
+  for nodes in host1 host1,host2,host3; do
+    n="swarm, $(tr ',' '\n' <<<"$nodes" | wc -l | tr -d ' ') node(s)"
+    docker exec "$BOX" bash -c "rm -rf /etc/elchi/config /etc/elchi/secrets; env ELCHI_NODES=$nodes ELCHI_BACKEND_VARIANTS=$VARIANTS ELCHI_MAIN_ADDRESS=10.0.0.1 bash -c '
+      set -Eeuo pipefail; export ELCHI_ETC=/etc/elchi ELCHI_DOCKER_DIR=/t/deploy/docker; export CONFIG_DIR=\$ELCHI_ETC/config SECRETS_DIR=\$ELCHI_ETC/secrets TLS_DIR=\$ELCHI_ETC/tls; mkdir -p \$CONFIG_DIR \$SECRETS_DIR
+      cd \$ELCHI_DOCKER_DIR; for m in versions.env lib/common.sh lib/versions_parse.sh lib/secrets.sh lib/render.sh; do . ./\$m; done
+      secrets::mint; render::envoy; i=0; for v in \${ELCHI_BACKEND_VARIANTS//,/ }; do render::config_prod \$v \$i; i=\$((i+1)); done'" >"$WORK/render.log" 2>&1 \
+      || { bad "$n: render: $(tail -3 "$WORK/render.log")"; continue; }
+    docker exec "$BOX" bash -c "grep -oE '/[A-Za-z0-9/_.-]*server\.(crt|key)' $y | sort -u | while read -r f; do mkdir -p \$(dirname \$f); [ -f \$f ] || cp /etc/elchi/tls/\$(basename \$f) \$f; done"
+    validate "$n" $y
+    backend_calls "$n" '/etc/elchi/config/config-prod-*.yaml' 'ELCHI_INTERNAL_ADDRESS_PORT=elchi-envoy:8080 ELCHI_INTERNAL_COMMUNICATION=true REGISTRY_ADDRESS=elchi-envoy REGISTRY_PORT=8080 REGISTRY_TLS_ENABLED=false'
+    # The UI's stub cannot share :8080 with the internal listener here.
+    docker exec "$BOX" sed -E '/tasks\.elchi-ui/ s/port_value: 8080/port_value: 8088/' $y > "$WORK/swarm.yaml"; docker cp -q "$WORK/swarm.yaml" "$BOX:/t/swarm.yaml"
+    route /t/swarm.yaml - "443 8080" || { bad "$n: envoy did not start"; continue; }
+    local last=node${nodes##*host} cp ctrl reg vm ui
+    cp="elchi-cp-1-39-4-$last:1991"; ctrl="elchi-controller-$last:1960"
+    reg=tasks.elchi-registry:1870; vm=elchi-victoriametrics:8428; ui=tasks.elchi-ui:8088
+    edge "$n, public" https://127.0.0.1:443 "$ui" "$vm" "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl"
+    edge "$n, internal" http://127.0.0.1:8080 "$ui" "$vm" "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl"
+    bridge "$n" https://127.0.0.1:443 http://127.0.0.1:8080 "$reg" "$last-controlplane-1.39.4" "$cp"
+    agents "$n" https://127.0.0.1:443 'elchi-controller-node*:1980' "$last-controlplane-1.39.4" "$cp" "$last-controller" "$ctrl" 'elchi-collector:18090' 'elchi-otel:4317'
+    late "$n" /t/swarm.yaml "443 8080" http://127.0.0.1:8080 "$last-controlplane-1.39.4" "$cp"
+  done
+}
+
+step_helm(){
+  local tag tls want cp cpu ctrl
+  [[ -d $HELM_DIR/charts/elchi-stack ]] || { bad "helm: no elchi-helm checkout at $HELM_DIR (set HELM_DIR)"; return; }
+  tag=$(awk '/^image:/{f=1} f && $1 == "tag:" {print $2; exit}' "$HELM_DIR/charts/elchi-stack/charts/envoy/values.yaml")
+  echo "== helm: envoy $tag =="
+  envoy_box "$tag"
+  for tls in false true; do
+    chart --set global.envoy.tls.enabled=$tls | gateway > "$WORK/helm.yaml"
+    docker cp -q "$WORK/helm.yaml" "$BOX:/t/helm.yaml"
+    validate "helm, tls=$tls" /t/helm.yaml
+    is "helm, tls=$tls: every listener drops the caller's header" "$([[ $tls = true ]] && echo 3 || echo 2)" "$(grep -c -- '- remove: x-target-cluster' "$WORK/helm.yaml" || true)"
+    want=$([[ $tls = true ]] && echo "listener_0 listener_https" || echo listener_0)
+    is "helm, tls=$tls: GitOps refuses /bridge.*, on the public listeners only" "$want" "$(bridges <"$WORK/helm.yaml")"
+    is "helm, tls=$tls: GitOps, told to leave it open for the first sync" "" "$(chart --set global.envoy.tls.enabled=$tls --set global.envoy.publicBridge=open | gateway | bridges)"
+    is "helm, tls=$tls: a new install refuses it" "$want" "$(on_cluster "" $tls | gateway | bridges)"
+    is "helm, tls=$tls: the first upgrade leaves it open for the old backends" "" "$(on_cluster envoy-service $tls | gateway | bridges)"
+    is "helm, tls=$tls: the upgrade after the backends rolled refuses it" "$want" "$(on_cluster envoy-service,envoy-internal,backends=new $tls | gateway | bridges)"
+    is "helm, tls=$tls: closed at once when told so" "$want" "$(on_cluster envoy-service $tls --set global.envoy.publicBridge=closed | gateway | bridges)"
+  done
+  # auto closes only when every backend in the cluster is on the new address.
+  for st in none:"no backend to be seen" old:"the old address" one-old:"one version left on the old address" unseen:"a change the cluster has not looked at" \
+            updating:"one pod to update" unready:"one pod not ready" surplus:"an old pod still there" no-registry:"no registry"; do
+    is "helm: retry of a failed first upgrade, ${st#*:}: open" "" "$(on_cluster "envoy-service,envoy-internal,backends=${st%%:*}" false | gateway | bridges)"
+  done
+  is "helm: once closed, a backend that is down does not open it" listener_0 "$(on_cluster envoy-service,envoy-internal,backends=unready,gateway=closed false | gateway | bridges)"
+  is "helm: a gateway that is open counts for nothing" "" "$(on_cluster envoy-service,envoy-internal,backends=unready,gateway=open false | gateway | bridges)"
+  is "helm: no right to list the backends: the render fails, nothing is changed" listener_RENDER_FAILED "$(on_cluster envoy-service,envoy-internal,backends=forbidden false 2>"$WORK/err" | gateway | bridges)"
+  is "helm: and names what is missing" 1 "$(grep -c 'statefulsets.*forbidden' "$WORK/err" || true)"
+  is "helm: not needed once closed" listener_0 "$(on_cluster envoy-service,envoy-internal,backends=forbidden,gateway=closed false | gateway | bridges)"
+  is "helm: nor with a fixed choice" listener_0 "$(on_cluster envoy-service,envoy-internal,backends=forbidden false --set global.envoy.publicBridge=closed | gateway | bridges)"
+  is "helm: the rendered backends carry the address auto looks for" "3 envoy-internal.default:8080" "$(chart | awk '$1 == "elchi.io/internal-address:" {print $2}' | tr -d '"' | sort | uniq -c | awk '{print $1, $2}')"
+  notes(){ VERB=install on_cluster "$1" false "${@:2}" 2>/dev/null | sed -n '/^NOTES:/,$p' | grep -E '/bridge|helm upgrade' | sed 's/^ *//' ; }
+  like "helm notes, open: still public, and the command that closes it" "*STILL PUBLIC*
+*helm upgrade t elchi/elchi-stack --version $(awk '/^version:/{print $2}' "$HELM_DIR/charts/elchi-stack/Chart.yaml") -n default --reuse-values*" "$(notes envoy-service)"
+  is "helm notes, closed: one line" "/bridge.* is closed on the public ports" "$(notes "" | cut -c1-39)"
+  like "helm notes, opened by hand" "*STILL PUBLIC*publicBridge*" "$(notes "" --set global.envoy.publicBridge=open)"
+  # The backends call the internal Service, whatever older values say, on a
+  # port only the pods with that listener have.
+  chart --set global.internalCommunication=false > "$WORK/all.yaml"
+  is "helm: the backends always call envoy-internal" 'ELCHI_INTERNAL_COMMUNICATION: "true" ELCHI_INTERNAL_ADDRESS_PORT: "envoy-internal.default:8080"' \
+    "$(grep -E '^ *ELCHI_INTERNAL_' "$WORK/all.yaml" | sed 's/^ *//' | paste -sd' ' -)"
+  is "helm: envoy-internal is a ClusterIP Service on a named port" "ClusterIP 8080 internal" \
+    "$(awk '/^---/{f=0} /^  name: envoy-internal$/{f=1} f && ($1 == "type:" || $1 == "targetPort:" || $2 == "port:") {print $NF}' "$WORK/all.yaml" | paste -sd' ' -)"
+  is "helm: which is the internal listener's" "1988 1988" "$(awk '$2 == "containerPort:" {p=$3} $1 == "name:" && $2 == "internal" {print p}' "$WORK/all.yaml") $(awk '/name: listener_internal/{f=1} f && $1 == "port_value:" {print $2; f=0}' "$WORK/all.yaml")"
+  # A copy of the chart with another internal address: its backends roll.
+  cp -R "$HELM_DIR/charts/elchi-stack" "$WORK/moved"
+  sed -i.bak 's/^envoy-internal\.{{/envoy-other.{{/' "$WORK/moved/templates/_helpers.tpl"
+  is "helm: another internal address rolls the backends" "same differs" \
+    "$([[ $(rolls) == $(rolls) ]] && echo same) $([[ $(rolls) == $(CHART=$WORK/moved rolls) ]] || echo differs)"
+  # The control planes share :1990 with the TLS listener; run without it.
+  chart --set global.envoy.tls.enabled=false | gateway > "$WORK/helm.yaml"
+  docker cp -q "$WORK/helm.yaml" "$BOX:/t/helm.yaml"
+  route /t/helm.yaml - "1988 1989" || { bad "helm: envoy did not start"; return; }
+  cp=$(grep -oE 'exact: "elchi-control-plane-[^"]*' "$WORK/helm.yaml" | head -1 | cut -d'"' -f2)
+  ctrl=$(grep -oE 'exact: "elchi-controller-[^"]*' "$WORK/helm.yaml" | head -1 | cut -d'"' -f2)
+  edge helm http://127.0.0.1:1989 "$(helm_up elchi-cluster)" "$(helm_up victoriametrics-cluster)" \
+    "$cp" "$(helm_up "control-plane-cluster-${cp#elchi-control-plane-}")" "$ctrl" "$(helm_up "controller-grpc-cluster-${ctrl#elchi-controller-}")"
+  cpu=$(helm_up "control-plane-cluster-${cp#elchi-control-plane-}")
+  agents helm http://127.0.0.1:1989 "$(helm_up controller-rest-cluster)" "$cp" "$cpu" \
+    "$ctrl" "$(helm_up "controller-grpc-cluster-${ctrl#elchi-controller-}")" "$(helm_up elchi_collector)" "$(helm_up otel-cluster)"
+  like "helm: public listener refuses /bridge.*" "200 envoy grpc=7" "$(ask -grpc -H "x-stub-target:$cp" http://127.0.0.1:1989/bridge.SnapshotService/X)"
+  settle http://127.0.0.1:1988 "$cp" "$cpu"
+  like "helm: internal listener takes /bridge.* to the named instance" "200 $cpu grpc=0" \
+    "$(ask -grpc -H "x-stub-target:$cp" http://127.0.0.1:1988/bridge.SnapshotService/X)"
+}
+chart(){ helm "${VERB:-template}" t "${CHART:-$HELM_DIR/charts/elchi-stack}" --set-string global.mainAddress=10.0.0.1 "$@"; }
+rolls(){ chart --show-only charts/elchi-backend/templates/statefulset.yaml | grep checksum/config; }
+gateway(){ awk '/^    static_resources:/{f=1} f && /^(---|  [a-z])/{f=0; done=1} f && !done {print substr($0,5)}'; } # the gateway's Envoy config
+# bridges — the listeners of the config on stdin whose first route refuses /bridge.*
+bridges(){ awk '/- name: listener_/{l=$3; n=0} /^ *- match:/{n++} n == 1 && /prefix: "\/bridge\."/{f=1} f && /status: 403/{print l; f=0}' | paste -sd' ' -; }
+# on_cluster SERVICES TLS [helm args] — render as `helm upgrade` does, against
+# an API server that holds these Services in the release namespace, and
+# backends=STATE, gateway=closed|open: a cluster on its way to envoy-internal.
+on_cluster(){
+  local svcs=$1 tls=$2 pid port _; shift 2
+  python3 -I - "$svcs" "$WORK/api-port" >/dev/null 2>&1 <<'PY' &
+import http.server, json, os, sys
+have = [s for s in sys.argv[1].split(",") if s]
+state = dict(s.split("=") for s in have if "=" in s)
+own = {"labels": {"app.kubernetes.io/managed-by": "Helm"}, "annotations": {"meta.helm.sh/release-name": "t", "meta.helm.sh/release-namespace": "default"}}
+def workload(kind, name, app, bad=""):
+    o = {"kind": kind, "apiVersion": "apps/v1", "metadata": {"name": name, "namespace": "default", "generation": 4, "annotations": own["annotations"], "labels": dict(own["labels"], app=app)},
+         "spec": {"replicas": 2, "template": {"metadata": {"annotations": {"elchi.io/internal-address": "envoy-internal.default:8080"}}}},
+         "status": {"observedGeneration": 4, "replicas": 2, "updatedReplicas": 2, "readyReplicas": 2}}
+    if bad == "old": o["spec"]["template"]["metadata"] = {}
+    if bad == "unseen": o["status"]["observedGeneration"] = 3
+    if bad == "updating": o["status"]["updatedReplicas"] = 1
+    if bad == "unready": o["status"]["readyReplicas"] = 1
+    if bad == "surplus": o["status"]["replicas"] = 3
+    return o
+phase = state.get("backends", "none")
+sets, reg = [], None
+if phase not in ("none", "forbidden"):
+    sets = [workload("StatefulSet", "elchi-controller-v1", "elchi-controller", phase), workload("StatefulSet", "elchi-control-plane-v1", "elchi-control-plane"),
+            workload("StatefulSet", "elchi-control-plane-v0", "elchi-control-plane", "old" if phase == "one-old" else ""),
+            {"kind": "StatefulSet", "apiVersion": "apps/v1", "metadata": {"name": "mongodb", "namespace": "default"}, "spec": {"replicas": 1}, "status": {}}]
+    if phase != "no-registry": reg = workload("Deployment", "elchi-registry", "elchi-registry")
+kinds = {"v1": ["Service", "Secret", "ConfigMap"], "apps/v1": ["Deployment", "StatefulSet", "DaemonSet"], "policy/v1": ["PodDisruptionBudget"]}
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        p, code = self.path.split("?")[0].strip("/").split("/"), 200
+        if p == ["version"]: o = {"major": "1", "minor": "33", "gitVersion": "v1.33.0"}
+        elif p == ["api"]: o = {"kind": "APIVersions", "versions": ["v1"]}
+        elif p == ["apis"]: o = {"kind": "APIGroupList", "apiVersion": "v1", "groups": [
+            {"name": g.split("/")[0], "versions": [{"groupVersion": g, "version": "v1"}], "preferredVersion": {"groupVersion": g, "version": "v1"}} for g in kinds if "/" in g]}
+        elif "/".join(p[1:]) in kinds: o = {"kind": "APIResourceList", "groupVersion": "/".join(p[1:]), "resources": [
+            {"name": k.lower() + "s", "singularName": k.lower(), "namespaced": True, "kind": k, "verbs": ["get", "list"]} for k in kinds["/".join(p[1:])]]}
+        elif p[-1] == "statefulsets" and phase == "forbidden": code, o = 403, {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "Forbidden", "code": 403, "message": "statefulsets.apps is forbidden: User \"t\" cannot list resource"}
+        elif p[-1] == "statefulsets": o = {"kind": "StatefulSetList", "apiVersion": "apps/v1", "metadata": {}, "items": sets}
+        elif p[-1] == "elchi-registry" and p[-2] == "deployments" and reg: o = reg
+        elif p[-1] == "envoy-config" and "gateway" in state: o = {"kind": "ConfigMap", "apiVersion": "v1", "metadata": dict(own, name=p[-1], namespace="default"),
+            "data": {"envoy.yaml": "routes:\n- match:\n    prefix: \"/bridge.\"\n  direct_response:\n    status: 403\n" if state["gateway"] == "closed" else "routes: []\n"}}
+        elif p[-1] == "secrets": o = {"kind": "SecretList", "apiVersion": "v1", "metadata": {}, "items": []}
+        elif p[-1] == "services": o = {"kind": "ServiceList", "apiVersion": "v1", "metadata": {}, "items": []}
+        elif p[-2:-1] == ["services"] and p[-1] in have:
+            o = {"kind": "Service", "apiVersion": "v1", "metadata": {"name": p[-1], "namespace": "default",
+                "labels": {"app.kubernetes.io/managed-by": "Helm"}, "annotations": {"meta.helm.sh/release-name": "t", "meta.helm.sh/release-namespace": "default"}}, "spec": {"ports": []}}
+        else: code, o = 404, {"kind": "Status", "apiVersion": "v1", "status": "Failure", "reason": "NotFound", "code": 404}
+        b = json.dumps(o).encode()
+        self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+open(sys.argv[2] + "~", "w").write(str(s.server_port)); os.rename(sys.argv[2] + "~", sys.argv[2]); s.serve_forever()
+PY
+  pid=$!
+  for _ in $(seq 100); do [[ -s $WORK/api-port ]] && break; sleep 0.1; done
+  port=$(cat "$WORK/api-port"); rm -f "$WORK/api-port"
+  printf 'apiVersion: v1\nkind: Config\ncurrent-context: t\nclusters: [{name: t, cluster: {server: "http://127.0.0.1:%s"}}]\ncontexts: [{name: t, context: {cluster: t, user: t}}]\nusers: [{name: t, user: {}}]\n' "$port" > "$WORK/kube"
+  KUBECONFIG=$WORK/kube chart --dry-run=server --disable-openapi-validation --set global.envoy.tls.enabled="$tls" "$@" \
+    || printf '    static_resources:\n      - name: listener_RENDER_FAILED\n        - match: {prefix: "/bridge."}\n        status: 403\n'
+  kill "$pid"; wait "$pid" 2>/dev/null || true
+}
+helm_up(){ # helm_up CLUSTER — its first endpoint, name:port
+  awk -v c="$1" '$1 == "-" && $2 == "name:" {f = $3 == c} f && $1 == "address:" && $2 {h=$2} f && $1 == "port_value:" {print h ":" $2; exit}' "$WORK/helm.yaml"
+}
+
+step_upgrade(){
+  echo "== upgrade: an installation from before the /bridge.* rule =="
+  envoy_box "$ENVOY"
+  local out
+  out=$(sh_in "$VARIANTS" <<'IN' 2>&1
+export ELCHI_BACKEND_VARIANTS=$1 ELCHI_NODES=10.0.0.1,10.0.0.2 ELCHI_NODE_HOSTNAMES=n1,n2 ELCHI_MAIN_ADDRESS=10.0.0.1
+. /t/standalone.sh
+eval "$(sed -n '/^orchestrate_close_bridge()/,/^}/p' install.sh)"
+T=$ELCHI_ETC/topology.full.yaml
+closed(){ grep -c 'match: {prefix: "/bridge\."}' "$ENVOY_CONFIG" || true; }
+state(){ echo "$1 guard=$(topology::cluster_field bridge_guard) refused=$(closed)"; }
+run(){ topology::compute >/dev/null 2>&1; envoy::render_bootstrap >/dev/null 2>&1; }
+rm -f "$T"; run; state fresh
+sed -i '/bridge_guard/d' "$T"; run; state old-first-node
+run; state old-rerun-after-abort
+# Both nodes: M1 applies here, the other gets the files; the order is kept.
+ssh::is_local(){ [ "$1" = 10.0.0.1 ]; }
+wait_for_tcp(){ :; }
+envoy::apply(){ echo "apply M1 refused=$(closed)"; }
+ssh::scp(){ echo "scp $2 $(basename "$3")"; }
+ssh::run_sudo(){ [ "$FAIL" = 0 ] || return 1; echo "sudo $1"; bash -n -c "$4"; }
+FAIL=0; orchestrate_close_bridge 10.0.0.1 10.0.0.2 2>/dev/null | grep -E '^(apply|scp|sudo)'; state closed
+orchestrate_close_bridge 10.0.0.1 10.0.0.2 2>/dev/null; run; state next-upgrade
+sed -i 's/bridge_guard: on/bridge_guard: pending/' "$T"
+FAIL=1; (orchestrate_close_bridge 10.0.0.1 10.0.0.2) >/dev/null 2>&1 && echo "a node that failed was ignored" || echo "a node that failed stops the run"
+IN
+) || bad "upgrade: $(tail -3 <<<"$out")"
+  is "fresh install refuses from the start; an upgrade only after its last node, and stays so" \
+"fresh guard=on refused=1
+old-first-node guard=pending refused=0
+old-rerun-after-abort guard=pending refused=0
+apply M1 refused=1
+scp 10.0.0.2 topology.full.yaml
+scp 10.0.0.2 envoy.yaml
+sudo 10.0.0.2
+closed guard=on refused=1
+next-upgrade guard=on refused=1
+a node that failed stops the run" "$out"
+  # --firewall / --no-firewall: upgrade.sh hands them to install.sh, which
+  # knows them; saying nothing says nothing.
+  out=$(sh_in "$VARIANTS" <<'IN' 2>&1
+cd /t/deploy/standalone; mv install.sh install.real
+printf '#!/bin/bash\necho "ARGS $*"; exit 1\n' > install.sh
+for f in "" --firewall --no-firewall; do
+  echo "[$f] $(bash upgrade.sh --backend-version="$1" $f 2>&1 | grep ARGS | grep -oE -- '--(no-)?firewall( |$)' | tr -d ' ')"
+done
+mv install.real install.sh
+set +u; eval "$(sed -n '/^parse_args()/,/^}/p' install.sh)"
+for f in "" --firewall --no-firewall; do ELCHI_NO_FIREWALL=''; parse_args --nodes=a --main-address=a --port=443 $f; echo "parsed [$f] $ELCHI_NO_FIREWALL"; done
+IN
+) || out+=" (stopped)"
+  is "upgrade.sh passes the firewall choice on" "[] 
+[--firewall] --firewall
+[--no-firewall] --no-firewall
+parsed [] 
+parsed [--firewall] 0
+parsed [--no-firewall] 1" "$out"
+  # An install that finished but for a firewall rule (3, and says it is
+  # complete): the upgrade goes on to its health gate and summary, then fails;
+  # any other error stops it, a 3 from some command too.
+  out=$(sh_in "$VARIANTS" <<'IN' 2>&1
+cd /t/deploy/standalone; mv install.sh install.real
+for rc in 0 1 3 "3 complete"; do
+  printf '#!/bin/bash\n[ -z "%s" ] || echo complete > "$ELCHI_COMPLETE_FILE"\nexit %s\n' "${rc#?}" "${rc% *}" > install.sh
+  got=0; bash upgrade.sh --backend-version="$1" --skip-health-gate >/t/up 2>&1 || got=$?
+  echo "$rc: $got $(grep -o 'upgrade complete' /t/up)"
+done
+mv install.real install.sh
+IN
+) || out+=" (stopped)"
+  is "upgrade.sh finishes an install that lacks a firewall rule, and fails" "0: 0 upgrade complete
+1: 1 
+3: 1 
+3 complete: 3 upgrade complete" "$out"
+}
+
+# fw NODES NAMES — topology for NODES, then the firewall as install.sh does it:
+# firewall::open_early in phase 1, firewall::open at the end of phase 2.
+FW='
+set -Eeuo pipefail; cd /t/deploy/standalone
+systemctl(){ [ "${FW:-}" = firewalld ]; }
+. lib/common.sh; [ ! -f lib/versions.sh ] || . lib/versions.sh; . lib/topology.sh; . lib/ssh.sh; . lib/firewall.sh
+mkdir -p "$ELCHI_ETC"
+phases(){ firewall::open_early; firewall::open; }
+fw(){
+  ELCHI_NODES=$1 ELCHI_NODE_HOSTNAMES=$2 ELCHI_MAIN_ADDRESS=10.0.0.1 topology::compute >/dev/null 2>&1
+  phases
+}
+'
+step_firewall(){
+  local tool image out
+  for tool in ufw firewalld; do
+    if [[ $tool = ufw ]]; then image=ubuntu:24.04; else image=almalinux:10; fi
+    echo "== firewall: $tool on $image =="
+    box "$image" --cap-add NET_ADMIN --cap-add NET_RAW --sysctl net.ipv6.conf.all.disable_ipv6=0
+    if ! sh_in >"$WORK/fw.log" 2>&1 <<'IN'
+if command -v apt-get >/dev/null; then
+  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ufw iptables iproute2
+  ufw allow 22/tcp; ufw --force enable
+else
+  dnf install -y -q firewalld dbus-daemon procps-ng iproute
+  mkdir -p /run/dbus && dbus-daemon --system --fork
+  (firewalld --nofork >/t/firewalld.log 2>&1 &)
+  for _ in $(seq 50); do firewall-cmd --state >/dev/null 2>&1 && break; sleep 0.2; done
+  firewall-cmd --state
+fi
+IN
+    then bad "$tool did not start: $(tail -2 "$WORK/fw.log")"; continue; fi
+    docker cp -q "$HERE/tools/edge-test-firewall.sh" "$BOX:/t/check.sh"
+    printf '%s' "$FW" | docker exec -i "$BOX" sh -c 'cat > /t/fw.sh'
+    out=$(docker exec -e FW="$tool" -e ELCHI_BACKEND_VARIANTS="$VARIANTS" "$BOX" bash /t/check.sh 2>"$WORK/fw.err") || out+=$'\n'"FAIL  the check itself stopped: $(tail -2 "$WORK/fw.err")"
+    while IFS= read -r l; do
+      case "$l" in PASS*) ok "$tool: ${l#PASS  }";; FAIL*) bad "$tool: ${l#FAIL  }";; esac
+    done <<<"$out"
+    fw_reach "$tool" "$image"
+  done
+}
+
+# The same rules, asked from outside: another container connects to a stub on
+# every port of the host.
+fw_reach(){
+  local t=$1 out ip oip holder
+  out=$(docker run -q -d --init --platform "linux/$ARCH" --entrypoint sleep "$2" 3600); BOXES+=("$out")
+  addr(){ docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$1" | awk '{print $1}'; }
+  ip=$(addr "$BOX"); oip=$(addr "$out")
+  build_stub; docker cp -q "$WORK/stub" "$BOX:/t/stub"
+  docker exec -d "$BOX" /t/stub serve 443,1870,1960,1980,1990,1991,8053,8428,9000,19000,27017
+  # reach — which of the ports the outsider can open
+  reach(){ docker exec "$out" bash -c "for p in 443 1870 1960 1980 1990 1991 8053 8428 9000 19000 27017; do timeout 1 bash -c \"exec 3<>/dev/tcp/$ip/\$p\" 2>/dev/null && echo \$p; done; true" | paste -sd' ' -; }
+  run(){ # run "ENV=..." NODES NAMES [COMMAND]
+    docker exec -e FW="$t" -e ELCHI_BACKEND_VARIANTS="$VARIANTS" "$BOX" env $1 bash -c ". /t/fw.sh; w(){ if [ \$FW = ufw ]; then ufw allow \$1/tcp; else firewall-cmd -q --permanent --add-port=\$1/tcp; firewall-cmd -q --reload; fi; }; ELCHI_NODES=$2 ELCHI_NODE_HOSTNAMES=$3 ELCHI_MAIN_ADDRESS=$ip topology::compute >/dev/null 2>&1; ${4:-phases}" 2>&1
+  }
+  docker exec "$BOX" rm -rf /etc/elchi /var/lib/elchi
+  run A=1 "$ip,10.0.0.2,10.0.0.3" n1,n2,n3 firewall::open_early >/dev/null
+  is "$t, outsider: phase 1 opens ClickHouse native" 9000 "$(reach)"
+  run A=1 "$ip,10.0.0.2" n1,n2 >/dev/null
+  is "$t, outsider: a new installation" "443 9000 19000" "$(reach)"
+  run ELCHI_INSTALL_GSLB=1 "$ip,$oip" n1,n2 >/dev/null
+  is "$t, a node: reaches the GSLB notify port and the others" "443 1870 1960 1980 1990 1991 8053 8428 9000 19000 27017" "$(reach)"
+  run ELCHI_INSTALL_GSLB=1 "$ip,10.0.0.2" n1,n2 >/dev/null
+  is "$t, outsider: GSLB notify is not for it" "443 9000 19000" "$(reach)"
+  # A host an earlier build of this script narrowed 9000 on.
+  if [[ $t = ufw ]]; then docker exec "$BOX" bash -c "ufw delete allow 9000/tcp; ufw allow from 10.0.0.2 to any port 1870,9000 proto tcp comment elchi-cluster"
+  else docker exec "$BOX" bash -c "firewall-cmd -q --permanent --remove-port=9000/tcp; firewall-cmd -q --permanent --service=elchi-cluster --add-port=9000/tcp; firewall-cmd -q --reload"; fi >/dev/null
+  is "$t, outsider: 9000 closed by an earlier build" "443 19000" "$(reach)"
+  run A=1 "$ip,10.0.0.2" n1,n2 >/dev/null
+  is "$t, outsider: is open again after the next run" "443 9000 19000" "$(reach)"
+  # An older installation, with a proxy pointed straight at a control plane and
+  # an agent straight at the controller.
+  run A=1 "$ip,10.0.0.2" n1,n2 'for p in 27017 1870 1960 1980 1990 1991 9000; do w $p; done; sed -i "/^  firewall:/d" /etc/elchi/topology.full.yaml' >/dev/null
+  run A=1 "$ip,10.0.0.2" n1,n2 >/dev/null
+  is "$t, outsider: an upgrade cuts nobody off" "443 1870 1960 1980 1990 1991 9000 19000 27017" "$(reach)"
+  docker exec -d "$out" bash -c "exec 3<>/dev/tcp/$ip/1990 4<>/dev/tcp/$ip/1960; echo \$\$ > /holder; exec sleep 3000"; sleep 1
+  holder=$(run ELCHI_NO_FIREWALL=0 "$ip,10.0.0.2" n1,n2 firewall::open_early)
+  is "$t, outsider: --firewall, between the phases: 9000 has not closed" "443 1960 1990 9000 19000" "$(reach)"
+  run A=1 "$ip,10.0.0.2" n1,n2 "firewall::open; . lib/ssh.sh; ELCHI_SSH_USER=root; firewall::settle 127.0.0.1; echo \"state=\$(topology::cluster_field firewall)\"" > "$WORK/settle" || true
+  is "$t: with ports still open the narrowing is not done, and says so" "state=narrowing 1" "$(grep -o 'state=.*' "$WORK/settle") $(grep -c 'WARN.*127.0.0.1.* 1960 1990$' "$WORK/settle")"
+  is "$t, outsider: --firewall closes all but 9000 and the ports in use" "443 1960 1990 9000 19000" "$(reach)"
+  is "$t: and names who uses them" 2 "$(grep -cE "port 19[69]0 stays open to every address: $oip connected" <<<"$holder" || true)"
+  run A=1 "$ip,10.0.0.2" n1,n2 >/dev/null
+  is "$t, outsider: upgraded again: 9000 and the ports in use are still open" "443 1960 1990 9000 19000" "$(reach)"
+  run "ELCHI_CLUSTER_SOURCES=${oip%.*}.0/24" "$ip,10.0.0.2" n1,n2 >/dev/null
+  is "$t: a stranger named in --cluster-sources is none" 0 "$(docker exec "$BOX" bash -c "if [ $t = ufw ]; then ufw show added; else firewall-cmd --zone=public --list-ports | tr ' ' '\n'; fi" | grep -cE '^(ufw allow )?19[69]0/tcp' || true)"
+  run "ELCHI_CLUSTER_SOURCES=none" "$ip,10.0.0.2" n1,n2 'echo 1990 > /var/lib/elchi/.firewall-wide; w 1990; ss(){ return 1; }; phases' >/dev/null
+  is "$t, outsider: connections that cannot be listed keep the port" "443 1990 9000 19000" "$(reach)"
+  # The services restart between the two phases and drop their connections.
+  run A=1 "$ip,10.0.0.2" n1,n2 firewall::open_early >/dev/null
+  docker exec "$out" bash -c 'kill $(cat /holder)'; sleep 1
+  run A=1 "$ip,10.0.0.2" n1,n2 firewall::open >/dev/null
+  is "$t, outsider: cut by this upgrade's own restart is not gone" "443 1990 9000 19000" "$(reach)"
+  run A=1 "$ip,10.0.0.2" n1,n2 >/dev/null
+  is "$t, outsider: gone on the next upgrade, closed" "443 9000 19000" "$(reach)"
+  is "$t: and the narrowing is done" managed "$(run A=1 "$ip,10.0.0.2" n1,n2 '. lib/ssh.sh; ELCHI_SSH_USER=root; firewall::settle 127.0.0.1; topology::cluster_field firewall' | tail -1)"
+  run A=1 "$ip,10.0.0.2,10.0.0.3" n1,n2,n3 >/dev/null
+  is "$t, outsider: add-node" "443 9000 19000" "$(reach)"
+}
+
+case "${1:-all}" in
+  all) step_standalone; step_swarm; step_helm; step_upgrade; step_firewall ;;
+  standalone|swarm|helm|upgrade|firewall) "step_$1" ;;
+  *) sed -n '2,20p' "$0"; exit 2 ;;
+esac
+echo "== $pass passed, $fail failed =="
+[[ $fail -eq 0 && $pass -gt 0 ]]

@@ -208,6 +208,8 @@ ELCHI_GSLB_FORWARDERS=${ELCHI_GSLB_FORWARDERS:-8.8.8.8,8.8.4.4}
 
 # Helm-overridable knobs that previously had no CLI flag. Default values
 # match Helm's `values.yaml`.
+# Accepted for older command lines and recorded, no longer used: the backends
+# always call each other through the loopback listener (lib/backend.sh).
 ELCHI_INTERNAL_COMMUNICATION=${ELCHI_INTERNAL_COMMUNICATION:-false}
 ELCHI_CORS_ALLOWED_ORIGINS=${ELCHI_CORS_ALLOWED_ORIGINS:-*}
 ELCHI_JWT_ACCESS_TOKEN_DURATION=${ELCHI_JWT_ACCESS_TOKEN_DURATION:-1h}
@@ -223,7 +225,9 @@ ELCHI_NON_INTERACTIVE=${ELCHI_NON_INTERACTIVE:-0}
 # banner (credentials + URLs + operator-helper cheat sheet) since the
 # operator already knows the cluster after an upgrade.
 ELCHI_UPGRADE_MODE=${ELCHI_UPGRADE_MODE:-0}
-ELCHI_NO_FIREWALL=${ELCHI_NO_FIREWALL:-0}
+# 1 = --no-firewall, 0 = --firewall, empty = as the installation has it.
+ELCHI_NO_FIREWALL=${ELCHI_NO_FIREWALL:-}
+ELCHI_CLUSTER_SOURCES=${ELCHI_CLUSTER_SOURCES:-}
 # Default: do NOT touch the OS. Operators run upgrade.sh frequently
 # (UI / backend variant churn) and don't expect every rerun to also
 # update kernel/libc/dpkg. Opt in with --upgrade-os when you want the
@@ -358,7 +362,20 @@ GSLB (CoreDNS — default ON)
 
 Op-mode
   --non-interactive                   never prompt
-  --no-firewall                       skip firewalld/ufw configuration
+  --no-firewall                       never touch firewalld/ufw; kept across
+                                       upgrades and add-node
+  --firewall                          let the installer manage firewalld/ufw.
+                                       On an installation from an older
+                                       installer this also removes, once, the
+                                       "<port>/tcp from anywhere" rules of the
+                                       cluster ports (yours look the same)
+  --cluster-sources=<csv>             extra IPs / CIDRs the host firewall lets
+                                       reach the cluster ports (mongo,
+                                       registry, controller, control-plane,
+                                       ClickHouse). The nodes' own addresses
+                                       are detected; needed only when nodes
+                                       reach each other through NAT. Kept
+                                       across upgrades; 'none' clears it.
   --upgrade-os                        opt in to the OS security-patch step
                                        (default: OFF). Security-only:
                                          debian → unattended-upgrade
@@ -535,6 +552,8 @@ parse_args() {
       --force-redownload)                     ELCHI_FORCE_REDOWNLOAD=1 ;;
       --non-interactive)                      ELCHI_NON_INTERACTIVE=1 ;;
       --no-firewall)                          ELCHI_NO_FIREWALL=1 ;;
+      --firewall)                             ELCHI_NO_FIREWALL=0 ;;
+      --cluster-sources=*)                    ELCHI_CLUSTER_SOURCES=${1#*=} ;;
       --upgrade-os)                           ELCHI_UPGRADE_OS=1 ;;
       --no-upgrade-os)                        ELCHI_UPGRADE_OS=0 ;;
       --upgrade-mode)                         ELCHI_UPGRADE_MODE=1 ;;
@@ -621,6 +640,7 @@ parse_args() {
   export ELCHI_GSLB_NAMESERVERS ELCHI_GSLB_REGIONS ELCHI_GSLB_TLS_SKIP_VERIFY
   export ELCHI_GSLB_TTL ELCHI_GSLB_SYNC_INTERVAL ELCHI_GSLB_TIMEOUT
   export ELCHI_GSLB_STATIC_RECORDS ELCHI_GSLB_SECRET ELCHI_GSLB_FORWARDERS
+  export ELCHI_CLUSTER_SOURCES
   export ELCHI_NON_INTERACTIVE ELCHI_NO_FIREWALL ELCHI_UPGRADE_OS ELCHI_UPGRADE_MODE ELCHI_DRY_RUN
   export ELCHI_NODE_INDEX ELCHI_NODE_HOST
   export ELCHI_SKIP_ORCHESTRATION
@@ -892,6 +912,13 @@ local_install_phase1() {
   local cluster_size
   cluster_size=$(awk '/^cluster:/{f=1; next} f && /^[[:space:]]+size:/{print $2; exit}' "${ELCHI_ETC}/topology.full.yaml")
 
+  # Cluster ports NOW, before any service starts or restarts: the replica
+  # set is initiated BETWEEN the phases and ClickHouse's Keeper quorum has to
+  # form before phase 2, while firewall::open only runs at its end. With
+  # firewalld active (the RHEL default) the members could not reach each
+  # other and the whole cluster install died there.
+  firewall::open_early
+
   # elchi-collector binary — fetched FIRST among the component installs.
   # It is just a small GitHub download, so doing it up front fails fast
   # on a bad --collector-version (404) within seconds, before the slow
@@ -910,13 +937,6 @@ local_install_phase1() {
   elif topology::is_mongo_node "$ELCHI_NODE_INDEX" "$cluster_size"; then
     if [ "$cluster_size" -ge 3 ] 2>/dev/null; then
       mongodb::setup_replica_member
-      # Open 27017 NOW (phase 1), for the same reason ClickHouse opens its
-      # ports below: the orchestrator initiates the replica set BETWEEN the
-      # phases, and firewall::open only runs at the end of phase 2. With
-      # firewalld active (the RHEL default) the gate could never reach the
-      # other members — "M2 (…:27017) mongod not reachable" — and the whole
-      # cluster install died there.
-      firewall::open_mongo
     else
       mongodb::setup_local_standalone
     fi
@@ -932,10 +952,6 @@ local_install_phase1() {
     elif topology::is_clickhouse_node "$ELCHI_NODE_INDEX" "$cluster_size"; then
       if [ "$cluster_size" -ge 3 ] 2>/dev/null; then
         clickhouse::setup_cluster_member
-        # Open the ClickHouse + Keeper ports NOW (phase 1) so the Raft
-        # quorum can form before phase 2's create-database step needs
-        # it. firewall::open in phase 2 re-applies the same rules.
-        firewall::open_clickhouse
       else
         clickhouse::setup_local_standalone
       fi
@@ -1447,6 +1463,7 @@ orchestrate() {
     ELCHI_NODE_HOSTNAMES="${ELCHI_NODE_HOSTNAMES}${ELCHI_NODE_HOSTNAMES:+,}${hn}"
   done
   export ELCHI_NODE_HOSTNAMES
+  orchestrate_node_sources "${hosts[@]}"
 
   # M1 prep — runs BEFORE any of the cluster-wide artifact builders so
   # they have a working tool-belt and an `elchi:elchi` user/group to
@@ -1658,7 +1675,74 @@ EOF
     rm -rf "$stage_inst"
   fi
 
+  orchestrate_close_bridge "${hosts[@]}"
+  local fw_rc=0
+  firewall::settle "${hosts[@]}" || fw_rc=1
+
   verify::print_summary
+  # Everything runs, but somebody may not reach a node: not a success. Any
+  # command that ends with 3 ends this script with 3, so the file is what
+  # tells upgrade.sh that the installation itself is complete.
+  [ "$fw_rc" = 0 ] || {
+    [ -z "${ELCHI_COMPLETE_FILE:-}" ] || echo complete > "$ELCHI_COMPLETE_FILE"
+    log::err "not every firewall rule is in place (named above)"
+    log::err "  correct it, then run: sudo bash /opt/elchi-installer/upgrade.sh"
+    exit 3
+  }
+}
+
+# orchestrate_node_sources <host>... — the addresses the nodes call each
+# other from, as each node's own routing table picks them. Usually the
+# --nodes list itself; a node with more than one interface may use another
+# one, and the host firewall must let that in too. Best effort: a node that
+# cannot answer is covered by its --nodes address.
+orchestrate_node_sources() {
+  ELCHI_NODE_SOURCES=''
+  export ELCHI_NODE_SOURCES
+  [ "$#" -gt 1 ] || return 0
+  local host out=''
+  for host in "$@"; do
+    out+=$(ssh::run "$host" bash -c '
+      for h in "$@"; do
+        for a in $(getent ahosts "$h" | awk "{print \$1}" | sort -u); do
+          ip -o route get "$a" 2>/dev/null
+        done
+      done' _ "$@" | sed -n 's/.* src \([0-9a-fA-F.:]*\).*/\1/p' || true)$'\n'
+  done
+  ELCHI_NODE_SOURCES=$(printf '%s' "$out" | grep -vxE '|127\..*|::1' | sort -u | paste -sd, - || true)
+  log::info "cluster traffic comes from: ${ELCHI_NODE_SOURCES:-the --nodes addresses}"
+}
+
+# orchestrate_close_bridge <host>... — last step of the first upgrade from
+# an installer whose backends dialled the public address. Every node now
+# calls its own loopback listener, so the public one can refuse /bridge.*;
+# doing it node by node earlier would have cut off the nodes still waiting
+# for their turn. One more Envoy restart per node, once.
+orchestrate_close_bridge() {
+  [ "$(topology::cluster_field bridge_guard)" = "pending" ] || return 0
+  log::step "Closing the services' own gRPC paths on the public listener"
+  local topo="${ELCHI_ETC}/topology.full.yaml" host
+  topology::set_cluster_field bridge_guard on
+  envoy::render_bootstrap
+  for host in "$@"; do
+    # One node at a time, each back on its port before the next goes down.
+    log::node "$host" "restarting envoy"
+    if ssh::is_local "$host"; then
+      envoy::apply && wait_for_tcp 127.0.0.1 "${ELCHI_PORT:-443}" 30
+    else
+      # The bootstrap is the same on every node; rendering it here keeps
+      # this run's flags (port, collector, external VM).
+      ssh::scp "$topo" "$host" "$topo" \
+        && ssh::scp "$ENVOY_CONFIG" "$host" "$ENVOY_CONFIG" \
+        && ssh::run_sudo "$host" bash -c "set -e
+        chown root:${ELCHI_GROUP} ${ENVOY_CONFIG}
+        chmod 0640 ${ENVOY_CONFIG}
+        for m in common topology systemd envoy; do . /opt/elchi-installer/lib/\$m.sh; done
+        envoy::apply
+        wait_for_tcp 127.0.0.1 ${ELCHI_PORT:-443} 30"
+    fi || die "${host}: envoy did not take the new config; re-run the upgrade"
+  done
+  log::ok "/bridge.* is answered only on each node's loopback listener"
 }
 
 # _orchestrate_remote_phase <host> <node-index> <bundle-key> <phase>

@@ -149,7 +149,7 @@ and have no knob: **mongodb** (canonical major `8.0`), **clickhouse**
 - `/etc/elchi/topology.full.yaml`, `ports.full.json`, `secrets.env`
 - `/etc/elchi/tls/{server.crt,server.key,ca.crt}` — same 10-year ECDSA
   cert on every node so the public DNS round-robin works
-- nginx + vhost on `127.0.0.1:8081` serving the UI
+- nginx + vhost on `:8081` serving the UI
 - Envoy on `0.0.0.0:443` with TLS termination, full peer-aware bootstrap
   (every cluster definition lives on every node so the registry's
   `x-target-cluster` decisions land everywhere)
@@ -218,7 +218,8 @@ and have no knob: **mongodb** (canonical major `8.0`), **clickhouse**
   (interserver replication), `9181` + `9234` (embedded Keeper)
   reachable **between the cluster nodes** — the same intra-cluster
   connectivity the mongo replica set already requires on `27017`. The
-  installer opens these on the local host firewall (ufw / firewalld);
+  installer opens these on the local host firewall (ufw / firewalld),
+  for the cluster's nodes only (see *What the outside can reach*);
   any network-level ACLs / security groups remain the operator's
   responsibility.
 
@@ -253,6 +254,46 @@ and have no knob: **mongodb** (canonical major `8.0`), **clickhouse**
 ### Optional, every node
 
 - CoreDNS with the elchi GSLB plugin (`--gslb`)
+
+---
+
+## What the outside can reach
+
+- **`/bridge.*`** (the gRPC the services speak among themselves; it carries no
+  credential) is refused with 403 on the public port. The backends call it
+  through their own node's Envoy on `127.0.0.1:8080`, so this holds behind a
+  load balancer, NAT, or a DNS name, and there is no address list to keep.
+- **VictoriaMetrics** answers only `/api/v1/query` and `/api/v1/query_range`.
+- A client's own **`x-target-cluster`** header is dropped; only the registry
+  chooses the instance.
+- **Cluster ports** (27017, 1870, 1960, 1980, 1990+, 3000, 8081, 8428, 9009,
+  9181, 9234, and 8053 with GSLB): with 2+ nodes and an active ufw / firewalld, only the nodes may connect. The
+  list follows every install, upgrade and `add-node`; after removing a node,
+  rerun with the shorter `--nodes`. If nodes reach each other through NAT, or
+  another host needs one of these ports, add it with
+  `--cluster-sources=<ip-or-cidr,...>` (kept across upgrades, `none` clears
+  it). A source the firewall refuses does not hold up the others; nothing is
+  closed, and the run ends with an error naming node and source (exit code 3). A public
+  port (443, 9000, 19000, 53) it refuses is reported the same way.
+- **ClickHouse `:9000`** (2+ nodes with the collector) and **`:19000`** are open
+  to every address: ClickHouse asks for a password, and edges write to it.
+- **Without an active ufw / firewalld** only your own network rules protect a
+  host. These answer on every interface, on one node too: 1870, 1960, 1980,
+  1990+ (backends), 3000 (Grafana), 8081 (UI), 8428 (VictoriaMetrics, no
+  login), 4317 / 4318 / 13133 (otel), 18090 / 18091 (collector), 9091
+  (registry metrics), 8053 (GSLB notify), and on 2+ nodes 27017 and 9000.
+- **`--no-firewall`** leaves the firewall to you; upgrades and `add-node` keep
+  that choice until `--firewall`.
+- **Installations from older installers** have these ports open to every
+  address. The upgrade adds the rules for the nodes but keeps the old ones,
+  because it cannot tell them from yours. Remove them once with
+  `upgrade.sh --firewall ...` (it takes only those ports; a rule you add back
+  later stays). A controller (1960) or control-plane (1990+)
+  port that another host is connected to at that moment stays open: the
+  installer names the address, and the next upgrade tries again. Point that
+  host at the front door, or add it to `--cluster-sources`. The run ends by
+  naming each node and port that is left (also where the firewall is switched
+  off); until none is, every upgrade goes on with it.
 
 ---
 
@@ -365,6 +406,16 @@ curl -fsSL https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main
   tarball are downloaded once on M1 and shipped to remotes via the
   encrypted bundle (`/tmp/elchi-bundle-*.tar.gz.enc`), so a 3-node
   upgrade is one GitHub fetch, not three.
+- **First upgrade to the closed `/bridge.*`.** Backends of older installers
+  call each other over the public port, so it is closed after the last node
+  has the new configuration: each node's Envoy restarts once more at the end.
+  An upgrade that stops half-way leaves it open; rerun it to finish.
+- **What restarts.** Every service whose binary, unit or configuration changed,
+  node by node. For this upgrade: registry, controller, control planes and
+  Envoy on every node, and Envoy once more at the end. An Envoy restart drops
+  the connections through that node: proxies (xDS) and agents reconnect, and
+  proxies keep serving with the configuration they have; a browser request may
+  have to be repeated, on a single node for as long as Envoy takes to start.
 - **Idempotent.** Rerunning with the same args is a no-op — every
   systemd unit reconcile uses fingerprint+state to decide whether to
   restart.
@@ -547,10 +598,10 @@ confirmed against backend source before a production run:
    7.0/8.0 OS-aware on newer distros. Confirm `elchi-backend/go.mod`
    pulls a mongo-driver version that handles 8.0 OP_MSG framing.
 
-4. **`internalCommunication` runtime semantics** — Helm sets
-   `ELCHI_INTERNAL_COMMUNICATION=false` by default. We pass it through
-   verbatim. Confirm what the flag actually changes in backend so the
-   default is correct for bare-metal.
+4. **`internalCommunication`** — always `true` here: the controller calls
+   the control planes through the node's loopback Envoy listener. The public
+   one refuses `/bridge.*`, so `--internal-communication` is accepted and
+   ignored.
 
 5. **MongoDB hostname in 2-VM mode** — we bind 0.0.0.0 on M1 and have
    M2 connect over the LAN IP. If the M2 hostname is reachable but the
@@ -558,8 +609,10 @@ confirmed against backend source before a production run:
    ensure host firewall opens 27017.
 
 6. **CoreDNS `webhook :8053`** — when the GSLB plugin runs on every
-   node, each instance binds `:8053` for its webhook. Confirm this is
-   loopback only in the upstream plugin code (the plan assumes so).
+   node, each instance binds `0.0.0.0:8053`. Any controller tells every node
+   about a changed record there (`X-Elchi-Secret`), so it is a cluster port,
+   not a loopback one. A GSLB node outside the cluster needs it open to the
+   controllers; blocked, it learns of a change at its next poll.
 
 ---
 

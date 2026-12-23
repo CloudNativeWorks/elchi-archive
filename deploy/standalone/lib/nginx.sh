@@ -7,7 +7,7 @@
 # node's Envoy lists every node's 8081 and round-robins (per the user's
 # requirement that "each node's Envoy can serve UI from any other node's
 # nginx"). The port is therefore closed at the firewall, not at the bind
-# address; `firewall::open` never opens 8081 to the outside.
+# address; `firewall::open` opens 8081 to the cluster's own nodes only.
 #
 # Marker file pattern matches certautopilot: a `.installed-by-elchi`
 # tag tells uninstall whether to also remove the package.
@@ -139,7 +139,7 @@ nginx::render_vhost() {
 # the per-install config.js — no secrets, no API surface, no auth state.
 # All sensitive routes go through Envoy on :443. Operators with
 # infrastructure-level firewalls should still block :${ELCHI_PORT_NGINX_UI}
-# from the public internet (the install firewall::open does NOT open it).
+# from the public internet (firewall::open lets only the nodes in).
 
 server {
     listen ${ELCHI_PORT_NGINX_UI} default_server;

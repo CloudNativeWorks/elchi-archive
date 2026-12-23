@@ -136,10 +136,14 @@ grafana,ui}.sh`, but with these deliberate Docker divergences:
   `config-prod.yaml` to the DNS-safe Swarm service names, so the
   `x-target-cluster` header the registry emits matches the generated Envoy
   cluster names deterministically (no hostname guessing).
-- **Registry client path** uses the Envoy **internal plaintext** listener
+- **Service-to-service calls** (`/bridge.*`: registry client and controller →
+  control-plane) use the Envoy **internal plaintext** listener
   (`elchi-envoy:8080`) instead of the public TLS listener. This keeps traffic
   on the overlay and avoids propagating the self-signed CA into every backend
-  container. (`REGISTRY_TLS_ENABLED: false`.)
+  container. (`REGISTRY_TLS_ENABLED: false`.) The published port refuses
+  `/bridge.*` with 403; attach only trusted containers to the overlay.
+- **The published port** serves only `/api/v1/query` and `/api/v1/query_range`
+  of VictoriaMetrics and drops a client's own `x-target-cluster` header.
 - **MongoDB** runs standalone with a scoped `elchi` app user created via a
   first-init script (mirroring the standalone app user); no replica set.
 - **Configs & secrets are host bind-mounts**, not Swarm `configs:`/`secrets:`.
@@ -192,6 +196,12 @@ preserves the existing material (never regenerates over it). The standalone
 installer's equivalent is `elchi-stack set-cert <crt> <key> [ca]`.
 
 ## Upgrade / uninstall
+
+An upgrade restarts every service whose image or mounted configuration changed.
+The first one to the closed `/bridge.*` restarts Envoy and all backends: until
+both run the new configuration, backend calls to each other are refused (a
+publish in that window can fail and has to be repeated), and connections
+through Envoy (xDS, agents, UI) drop and reconnect.
 
 ```bash
 deploy/docker/upgrade.sh   --main-address=… --ui-version=v1.9.4   # rolling update

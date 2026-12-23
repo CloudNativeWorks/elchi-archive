@@ -1370,13 +1370,10 @@ cmd_endpoint_test() {
 #   NTE <src> <error text>
 #
 # Loopback-only ports (collector 18090/18091, otel 4317/4318/13133,
-# envoy admin 9901 / internal 8080, coredns webhook 8053, registry
-# metrics 9091) are deliberately NOT probed — they never cross nodes.
+# envoy admin 9901 / internal 8080, registry metrics 9091) are deliberately NOT probed — they never cross nodes.
 #
-# NB: nginx-ui 8081, grafana 3000 and victoriametrics 8428 ARE real
-# cross-node data-plane flows (envoy round-robins/routes to them) that
-# firewall::open does not currently whitelist — a FAIL on those against
-# a firewalld/ufw host is a genuine finding, not a test bug.
+# nginx-ui 8081, grafana 3000 and victoriametrics 8428 are real cross-node
+# flows (envoy round-robins/routes to them); firewall::open lets the nodes in.
 
 # _nt_exit <rc> — net-test's exit codes are RESULTS (1 = probes failed),
 # not aborts; drop common.sh's EXIT trap so a FAIL verdict doesn't print
@@ -1473,7 +1470,11 @@ _nt_targets_for_peer() {
     [ "$NT_VM_MODE" != "external" ] && printf 'victoriametrics\t%s\n' "${ELCHI_PORT_VICTORIAMETRICS:-8428}"
     printf 'grafana\t%s\n' "${ELCHI_PORT_GRAFANA:-3000}"
   fi
-  [ "$NT_GSLB" = "1" ] && [ "${NT_COREDNS[$i]}" = "true" ] && printf 'coredns-tcp\t%s\n' "${ELCHI_PORT_COREDNS:-53}"
+  if [ "$NT_GSLB" = "1" ] && [ "${NT_COREDNS[$i]}" = "true" ]; then
+    printf 'coredns-tcp\t%s\n'    "${ELCHI_PORT_COREDNS:-53}"
+    # Any controller tells every node about a changed record.
+    printf 'coredns-notify\t%s\n' "${ELCHI_PORT_COREDNS_WEBHOOK:-8053}"
+  fi
   return 0
 }
 
