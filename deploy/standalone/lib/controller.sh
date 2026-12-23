@@ -115,8 +115,9 @@ EOF
   # main_address against the stale pool ("x509: certificate signed by
   # unknown authority"). A ca.crt content change bumps the fingerprint
   # → restart → fresh pool.
+  # controller.env: a second node changes where the agents' gRPC listens.
   systemd::install_and_apply elchi-controller.service "${conf}/config-prod.yaml" \
-    "${ELCHI_TLS}/ca.crt"
+    "${ELCHI_TLS}/ca.crt" "${conf}/controller.env"
 
   # Healthcheck — controller binds REST on 1980 and gRPC on 1960 by
   # default. Probe REST since it always answers TCP regardless of
@@ -138,6 +139,84 @@ EOF
   log::ok "elchi-controller running (REST :${rest_p})"
 }
 
+# controller::_grpc_listen <host> <port> — sets grpc_listen. The agents' gRPC
+# has no TLS of its own, that is the front Envoys': so only they are to reach
+# it. On one node that is this node's, over loopback (lib/envoy.sh dials
+# 127.0.0.1 there); on several every node's, over this node's address in the
+# topology, which --firewall opens to the nodes only.
+#
+# An address where the installed controller answers already stays: an agent may
+# dial it past the front door and be away just now, so nobody can tell from
+# here. --no-direct-agents says that there is none.
+controller::_grpc_listen() {
+  local host=$1 port=$2 own='' addr='' nodes=1 was='' env a who
+  local -a want=(127.0.0.1) stays=()
+  [ ! -f "${ELCHI_ETC}/nodes.list" ] || nodes=$(grep -c . "${ELCHI_ETC}/nodes.list" || true)
+  own=$(ip -o addr show 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i ~ /^inet6?$/) {sub(/\/.*/, "", $(i+1)); print $(i+1)}}') || true
+  if [ "$nodes" -gt 1 ]; then
+    if topology::looks_like_ip "$host"; then addr=$host
+    else addr=$(getent ahosts "$host" 2>/dev/null | awk '$1 !~ /^127\.|^::1$|%/ {print $1; exit}') || true; fi
+    # Behind NAT the topology's address is on no interface: listening there
+    # would keep the controller from starting.
+    if [ -z "$addr" ] || ! grep -qxF -- "$addr" <<<"$own"; then
+      grpc_listen="0.0.0.0:${port}"
+      log::warn "the agents' gRPC (port ${port}, no TLS of its own) listens on every interface: ${host} is no address of this host"
+      log::warn "  let only the cluster nodes reach that port"
+      return 0
+    fi
+    want+=("$addr")
+  fi
+  if [ "${ELCHI_NO_DIRECT_AGENTS:-}" != 1 ]; then
+    # the newest: an upgrade writes the one of another variant
+    # shellcheck disable=SC2012 # our own file names
+    env=$(ls -t "${ELCHI_ETC}"/*/controller.env 2>/dev/null | head -n1) || true
+    if [ -n "$env" ]; then
+      was=$(sed -n 's/^CONTROLLER_GRPC_LISTEN=//p' "$env" | tail -n1)
+      was=${was:-0.0.0.0:0}
+    fi
+    for a in ${was//,/ }; do
+      a=${a%:*} a=${a#[} a=${a%]}
+      case "$a" in
+        ''|0.0.0.0|::|'*') stays=('*'); break ;;
+      esac
+      # one that this host no longer has would keep the controller from starting
+      if [[ " ${want[*]} " != *" $a "* ]] && grep -qxF -- "$a" <<<"$own"; then stays+=("$a"); fi
+    done
+  fi
+  if [ "${stays[*]-}" = '*' ]; then
+    grpc_listen="0.0.0.0:${port}"
+  else
+    grpc_listen=''
+    for a in "${want[@]}" ${stays[@]+"${stays[@]}"}; do
+      case "$a" in *:*) a="[$a]" ;; esac
+      grpc_listen+="${grpc_listen:+,}${a}:${port}"
+    done
+  fi
+  [ "${#stays[@]}" -gt 0 ] || return 0
+  who=$(controller::_direct_agents "$port" "${want[*]}" "$own")
+  log::warn "the agents' gRPC (port ${port}, no TLS of its own) still answers on ${stays[*]/#\*/every interface}, as the installed controller does: an agent that dials it past the front door is not cut off"
+  [ -z "$who" ] || log::warn "  connected to it directly now: ${who}"
+  log::warn "  point such agents at the front door (port ${ELCHI_PORT:-443}); when there is none left, close it with --no-direct-agents"
+}
+
+# controller::_direct_agents <port> <addresses that go on> <this host's
+# addresses> — who is connected to the port at another address. This host's
+# own front Envoy may be (an older release dialed the node's address), an agent
+# on this host as well: the process tells them apart.
+controller::_direct_agents() {
+  local port=$1 in out
+  in=$(ss -Htn state established "sport = :${port}" 2>/dev/null) || { echo 'unknown (the connections cannot be listed)'; return 0; }
+  out=$(ss -Htnp state established "dport = :${port}" 2>/dev/null) || out=''
+  awk -v own="${3//$'\n'/ }" -v want="$2" '
+    function plain(a) { gsub(/[][]/, "", a); sub(/^::ffff:/, "", a); return a }
+    function bare(a) { a = plain(a); sub(/:[0-9]+$/, "", a); return a }
+    BEGIN { split(own, o, " "); for (i in o) here[o[i]]; split(want, w, " "); for (i in w) goes_on[w[i]] }
+    FNR == NR { if (/"envoy"/) envoy[plain($3)]; next }
+    NF > 1 { p = bare($4)
+      if (bare($3) in goes_on || plain($4) in envoy) next
+      print p ((p in here || p ~ /^127\./) ? " (this host)" : "") }' <(printf '%s\n' "$out") <(printf '%s\n' "$in") | sort -u | paste -sd, - | sed 's/,/, /g'
+}
+
 # /etc/elchi/<variant>/controller.env — port overrides for the singleton.
 # Helm's controller listens on REST 8099 + gRPC 50051 by default; we
 # override to operator-allocated 1980 / 1960.
@@ -152,6 +231,9 @@ controller::_render_env() {
   [ -n "$rest_port" ] && [ "$rest_port" != "null" ] || rest_port=$(topology::alloc_controller_port rest)
   [ -n "$grpc_port" ] && [ "$grpc_port" != "null" ] || grpc_port=$(topology::alloc_controller_port grpc)
 
+  local grpc_listen
+  controller::_grpc_listen "$host" "$grpc_port"
+
   local out="${ELCHI_ETC}/${variant}/controller.env"
   cat > "${out}.tmp" <<EOF
 # Managed by elchi-stack installer.
@@ -164,7 +246,7 @@ ELCHI_NODE_HOST=${host}
 CONTROLLER_PORT=${rest_port}
 CONTROLLER_GRPC_PORT=${grpc_port}
 CONTROLLER_REST_LISTEN=0.0.0.0:${rest_port}
-CONTROLLER_GRPC_LISTEN=0.0.0.0:${grpc_port}
+CONTROLLER_GRPC_LISTEN=${grpc_listen}
 EOF
   install -m 0640 -o root -g "$ELCHI_GROUP" "${out}.tmp" "$out"
   rm -f "${out}.tmp"

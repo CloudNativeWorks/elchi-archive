@@ -244,6 +244,17 @@ secrets::import_from_bundle() {
   log::ok "secrets imported"
 }
 
+# secrets::set <KEY> <value> — replace or append one value; the values are hex,
+# alphanumeric or a mode's name. The file is written beside and moved in.
+secrets::set() {
+  local out="${ELCHI_ETC}/secrets.env"
+  [ -f "$out" ] || die "${out} is missing"
+  ( umask 077; { grep -vE "^${1}=" "$out" || true; printf '%s=%s\n' "$1" "$2"; } > "${out}.tmp" )
+  chown root:root "${out}.tmp" 2>/dev/null || true
+  chmod 0600 "${out}.tmp"
+  mv -f "${out}.tmp" "$out"
+}
+
 # secrets::value <key> — read a single value from secrets.env. Used by
 # config rendering modules to populate templates without sourcing the
 # whole file (which would expose all vars to whatever shell scope).

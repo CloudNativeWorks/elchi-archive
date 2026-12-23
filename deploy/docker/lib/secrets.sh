@@ -40,6 +40,15 @@ secrets::mint() {
   install -d -m 0700 "$SECRETS_DIR" 2>/dev/null || { mkdir -p "$SECRETS_DIR"; chmod 0700 "$SECRETS_DIR"; }
 
   secrets::_ensure        ELCHI_JWT_SECRET            rand_hex 32
+  # A mode given once is kept for the runs after it.
+  local mode
+  for mode in ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH; do
+    case "${!mode:-}" in
+      '') ;;
+      observe|warn|enforce) ( umask 077; printf '%s' "${!mode}" > "${SECRETS_DIR}/${mode}" ) ;;
+      *) die "${mode} is '${!mode}': use observe, warn or enforce" ;;
+    esac
+  done
   secrets::_ensure_literal ELCHI_MONGO_USERNAME       elchi
   secrets::_ensure        ELCHI_MONGO_PASSWORD        rand_alnum 40
   secrets::_ensure_literal ELCHI_MONGO_ROOT_USERNAME  elchi-admin

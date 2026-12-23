@@ -780,7 +780,11 @@ EOF
 
   # Per-hostname controller gRPC cluster. Cluster name = the exact
   # registry name backend uses (`<hostname>-controller`).
+  # One node: its controller listens on loopback only (lib/controller.sh).
+  local ctrl_addr
   for hn in "${hostnames[@]}"; do
+    ctrl_addr=${hn}-controller
+    [ "${#hostnames[@]}" -gt 1 ] || ctrl_addr=127.0.0.1
     cat <<EOF
 
   - name: ${hn}-controller
@@ -810,7 +814,7 @@ EOF
         - endpoint:
             address:
               socket_address:
-                address: ${hn}-controller
+                address: ${ctrl_addr}
                 port_value: ${grpc_port}
 EOF
   done

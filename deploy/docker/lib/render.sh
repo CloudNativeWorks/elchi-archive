@@ -170,6 +170,37 @@ render::_clickhouse_uri() {
   printf 'clickhouse://%s:%s@%s:%s/%s' "$user" "$pwd" "$SVC_CLICKHOUSE" "$PORT_CLICKHOUSE_NATIVE" "$db"
 }
 
+# ----- who may talk to the backend, and the CA of its front door -------------
+render::_opt() {
+  local f="${SECRETS_DIR}/$1"
+  if [ -s "$f" ]; then cat "$f"; else printf '%s' "${2:-}"; fi
+}
+
+# render::_ca_signs <ca file> <cert file> — a CA is named only when it verifies
+# the certificate the edge shows. The host's own store has no say. (Copied from
+# standalone lib/tls.sh tls::_ca_signs.)
+render::_ca_signs() {
+  SSL_CERT_FILE=/nonexistent SSL_CERT_DIR=/nonexistent \
+    openssl verify -partial_chain -CAfile "$1" -untrusted "$2" "$2" >/dev/null 2>&1
+}
+
+# The CA of the published certificate as text, so that no container needs
+# another mount. It turns no check on; that is done per client in the UI. The
+# certificate of an installation from before is its own CA.
+render::_tls_ca() {
+  local f="${TLS_DIR}/ca.crt"
+  if [ ! -f "$f" ]; then
+    f="${TLS_DIR}/server.crt"
+    if [ "${ELCHI_TLS_MODE:-self-signed}" = provided ] || [ ! -f "$f" ] \
+       || ! openssl x509 -in "$f" -noout -ext basicConstraints 2>/dev/null | grep -q 'CA:TRUE' \
+       || ! render::_ca_signs "$f" "$f"; then f=''; fi
+  elif ! render::_ca_signs "$f" "${TLS_DIR}/server.crt"; then f=''
+  fi
+  if [ "${ELCHI_TLS_ENABLED:-true}" != true ] || [ -z "$f" ]; then printf 'ELCHI_TLS_CA: ""'; return 0; fi
+  printf 'ELCHI_TLS_CA: |\n'
+  openssl crl2pkcs7 -nocrl -certfile "$f" | openssl pkcs7 -print_certs | sed -n '/-----BEGIN/,/-----END/s/^/  /p'
+}
+
 # ----- backend config-prod.yaml (per variant) ------------------------------
 # Docker divergences vs standalone (documented in README):
 #   * Service discovery via Swarm DNS, not /etc/hosts.
@@ -228,6 +259,14 @@ ELCHI_INTERNAL_COMMUNICATION: "true"
 ELCHI_INTERNAL_ADDRESS_PORT: "${SVC_ENVOY}:${PORT_ENVOY_INTERNAL}"
 ELCHI_NAMESPACE: "elchi-stack"
 ELCHI_JWT_SECRET: "${jwt}"
+# Set while a rotation is under way (install.sh --rotate-jwt).
+ELCHI_JWT_SECRET_PREVIOUS: "$(render::_opt ELCHI_JWT_SECRET_PREVIOUS)"
+# observe | warn | enforce: controllers and control planes among themselves,
+# the agents, the proxies' streams.
+ELCHI_SERVICE_AUTH: "$(render::_opt ELCHI_SERVICE_AUTH observe)"
+ELCHI_AGENT_AUTH: "$(render::_opt ELCHI_AGENT_AUTH observe)"
+ELCHI_XDS_AUTH: "$(render::_opt ELCHI_XDS_AUTH observe)"
+$(render::_tls_ca)
 ELCHI_JWT_ACCESS_TOKEN_DURATION: "${ELCHI_JWT_ACCESS_TOKEN_DURATION:-1h}"
 ELCHI_JWT_REFRESH_TOKEN_DURATION: "${ELCHI_JWT_REFRESH_TOKEN_DURATION:-5h}"
 ELCHI_CORS_ALLOWED_ORIGINS: "${ELCHI_CORS_ALLOWED_ORIGINS:-*}"

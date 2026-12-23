@@ -80,6 +80,36 @@ backend::render_per_version_configs() {
   done
 }
 
+# backend::sync_from_secrets — write the values that change after the install
+# (the JWT secret, who may talk to the backend) from secrets.env into every
+# variant's config-prod.yaml, which the backend reads, and common.env. Every
+# other line stays as the installer rendered it.
+backend::sync_from_secrets() {
+  local f key value sep quote
+  for f in "${ELCHI_ETC}"/*/config-prod.yaml "${ELCHI_ETC}"/*/common.env; do
+    [ -f "$f" ] || continue
+    ( umask 077; cp "$f" "${f}.tmp" )
+    for key in ELCHI_JWT_SECRET ELCHI_JWT_SECRET_PREVIOUS ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH; do
+      value=$(secrets::value "$key" || true)
+      case "$f" in *.yaml) sep=': ' quote='"' ;; *) sep='=' quote='' ;; esac
+      # The secret itself is never emptied: without one there is nothing to run.
+      if [ "$key" = ELCHI_JWT_SECRET ] && [ -z "$value" ]; then rm -f "${f}.tmp"; die "ELCHI_JWT_SECRET is not in ${ELCHI_ETC}/secrets.env"; fi
+      # A file rendered by an older installer has no such line yet.
+      if ! grep -q "^${key}${sep}" "${f}.tmp"; then
+        case "$f" in *.yaml) [ -n "$value" ] || continue ;; *) continue ;; esac
+        printf '%s%s\n' "$key" "$sep" >> "${f}.tmp"
+      fi
+      # Through the environment, not awk's arguments: those are in the process list.
+      K="${key}${sep}" V="${quote}${value}${quote}" awk '
+        index($0, ENVIRON["K"]) == 1 { print ENVIRON["K"] ENVIRON["V"]; next } { print }
+      ' "${f}.tmp" > "${f}.tmp2"
+      cat "${f}.tmp2" > "${f}.tmp"
+    done
+    install -m 0640 -o root -g "$ELCHI_GROUP" "${f}.tmp" "$f"
+    rm -f "${f}.tmp" "${f}.tmp2"
+  done
+}
+
 backend::_resolve_mongo_hosts() {
   # Returns "<csv-of-host:port>|<replicaSet>" so callers can split.
   #
@@ -287,6 +317,14 @@ backend::_render_config_prod_yaml() {
     mongo_auth_mech=${ELCHI_MONGO_AUTH_MECHANISM:-SCRAM-SHA-1}
   fi
   jwt_secret=$(secrets::value ELCHI_JWT_SECRET)
+  # Who may talk to the backend (elchi-stack auth-mode), the secret before a
+  # rotation, and the CA of the front door. All optional.
+  local jwt_previous service_auth agent_auth xds_auth tls_ca
+  jwt_previous=$(secrets::value ELCHI_JWT_SECRET_PREVIOUS || true)
+  service_auth=$(secrets::value ELCHI_SERVICE_AUTH || true)
+  agent_auth=$(secrets::value ELCHI_AGENT_AUTH || true)
+  xds_auth=$(secrets::value ELCHI_XDS_AUTH || true)
+  tls_ca=$(tls::ca_setting)
 
   # ClickHouse — the backend opens a READ-ONLY connection to the
   # collector's event tables for its inventory_detail endpoints. An empty
@@ -323,6 +361,15 @@ ELCHI_INTERNAL_COMMUNICATION: "true"
 ELCHI_INTERNAL_ADDRESS_PORT: "127.0.0.1:${ELCHI_PORT_ENVOY_INTERNAL}"
 ELCHI_NAMESPACE: "elchi-stack"
 ELCHI_JWT_SECRET: "${jwt_secret}"
+# Set while a rotation is under way (elchi-stack rotate-secret jwt).
+ELCHI_JWT_SECRET_PREVIOUS: "${jwt_previous}"
+# observe (default) | warn | enforce: controllers and control planes among
+# themselves, the agents, the proxies' streams.
+ELCHI_SERVICE_AUTH: "${service_auth:-observe}"
+ELCHI_AGENT_AUTH: "${agent_auth:-observe}"
+ELCHI_XDS_AUTH: "${xds_auth:-observe}"
+# What the front door's certificate is checked against. It turns no check on.
+ELCHI_TLS_CA: "${tls_ca}"
 ELCHI_JWT_ACCESS_TOKEN_DURATION: "${ELCHI_JWT_ACCESS_TOKEN_DURATION:-1h}"
 ELCHI_JWT_REFRESH_TOKEN_DURATION: "${ELCHI_JWT_REFRESH_TOKEN_DURATION:-5h}"
 ELCHI_CORS_ALLOWED_ORIGINS: "${ELCHI_CORS_ALLOWED_ORIGINS:-*}"

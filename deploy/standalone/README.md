@@ -278,10 +278,17 @@ and have no knob: **mongodb** (canonical major `8.0`), **clickhouse**
 - **ClickHouse `:9000`** (2+ nodes with the collector) and **`:19000`** are open
   to every address: ClickHouse asks for a password, and edges write to it.
 - **Without an active ufw / firewalld** only your own network rules protect a
-  host. These answer on every interface, on one node too: 1870, 1960, 1980,
+  host. These answer on every interface, on one node too: 1870, 1980,
   1990+ (backends), 3000 (Grafana), 8081 (UI), 8428 (VictoriaMetrics, no
   login), 4317 / 4318 / 13133 (otel), 18090 / 18091 (collector), 9091
   (registry metrics), 8053 (GSLB notify), and on 2+ nodes 27017 and 9000.
+- **1960**, the agents' gRPC behind the front door, has no TLS of its own. On one
+  node it answers on loopback only, on several also on the node's address in
+  `--nodes`. When that is no address of the host (NAT) it answers on every
+  interface. An upgrade never closes an address the installed controller answers
+  on, because an agent may dial it past the front door and be away just then:
+  the run says so and names who is connected directly. Once every agent uses the
+  front door, close it for good with `upgrade.sh --no-direct-agents ...`.
 - **`--no-firewall`** leaves the firewall to you; upgrades and `add-node` keep
   that choice until `--firewall`.
 - **Installations from older installers** have these ports open to every
@@ -324,7 +331,15 @@ elchi-stack init-replica-set        rs.initiate() (M1 only; idempotent)
 elchi-stack export-bundle <out>     re-package the encrypted cluster bundle
 elchi-stack rotate-secret <name>    rotate JWT/GSLB secret (cluster-wide restart). jwt: the
                                     licence, ACME and HA pair stores it seals are re-encrypted
-                                    first (elchi-reencrypt); asks for confirmation
+                                    first (elchi-reencrypt); asks for confirmation. The old
+                                    one is accepted between the services until, every node
+                                    up again, `elchi-stack rotate-secret jwt-finish`
+elchi-stack auth-mode [who mode]    services|agents|proxies observe|warn|enforce: refuse who does
+                                    not identify itself (the UI shows who would be); no
+                                    arguments: show
+elchi-stack drop-old-ca             end the overlap with the certificate from before the
+                                    installation had its own CA (`/etc/elchi/tls/elchi-ca.*`,
+                                    M1 only; back its key up)
 elchi-stack net-test [--mesh]       cross-node connectivity check from this node to
                                     every peer: per-service TCP reachability + connect
                                     latency, ICMP RTT/loss, path-MTU (DF) probe —

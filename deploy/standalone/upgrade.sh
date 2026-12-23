@@ -75,6 +75,7 @@ NEW_MONGO_VERSION=""
 NEW_GRAFANA_USER=""
 NEW_GRAFANA_PASSWORD=""
 NEW_CLUSTER_SOURCES=""
+NEW_NO_DIRECT_AGENTS=
 FIREWALL_FLAG=""
 PRUNE_VERSIONS=""
 PRUNE_MISSING=0
@@ -134,6 +135,9 @@ Op-mode:
   --no-upgrade-os                   explicit opt-out (matches default)
   --firewall | --no-firewall        who manages the hosts' firewall from now
                                      on (see install.sh --help)
+  --no-direct-agents                close the controller's gRPC port (1960) to
+                                     agents that dial it past the front door
+                                     (see install.sh --help)
   --cluster-sources=<csv>           extra IPs / CIDRs allowed to the cluster
                                      ports (see install.sh --help)
   -h | --help
@@ -187,6 +191,7 @@ while [ "$#" -gt 0 ]; do
     # got a hard `unknown flag` + exit 2.
     --non-interactive)                    : ;;
     --cluster-sources=*)                  NEW_CLUSTER_SOURCES=${1#*=} ;;
+    --no-direct-agents)                   NEW_NO_DIRECT_AGENTS=1 ;;
     --firewall|--no-firewall)             FIREWALL_FLAG=$1 ;;
     --upgrade-os)                         UPGRADE_OS=1 ;;
     --no-upgrade-os)                      UPGRADE_OS=0 ;;
@@ -521,6 +526,7 @@ fi
 [ "$UPGRADE_OS" = "1" ]          && cmd+=(--upgrade-os)
 [ -n "$FIREWALL_FLAG" ]          && cmd+=("$FIREWALL_FLAG")
 [ -n "$NEW_CLUSTER_SOURCES" ]    && cmd+=(--cluster-sources="$NEW_CLUSTER_SOURCES")
+[ -n "$NEW_NO_DIRECT_AGENTS" ]   && cmd+=(--no-direct-agents)
 [ -n "${ELCHI_SSH_USER:-}" ]     && cmd+=(--ssh-user="$ELCHI_SSH_USER")
 [ -n "${ELCHI_SSH_KEY:-}" ]      && cmd+=(--ssh-key="$ELCHI_SSH_KEY")
 [ -n "${ELCHI_SSH_PORT:-}" ]     && cmd+=(--ssh-port="$ELCHI_SSH_PORT")

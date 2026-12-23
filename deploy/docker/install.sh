@@ -78,8 +78,20 @@ TLS:
                               these flags ROTATES the cert on a live stack:
                               files are validated, re-distributed to every
                               node, and envoy rolls automatically (cfghash).
+  --ca=<path>                 With --tls=provided: the CA that signed --cert.
+                              Agents and proxies can then check it; that is
+                              turned on per client in the UI, never here.
   --tls-san=<csv>             Extra SAN names/IPs for the self-signed cert
                               (--main-address + all --nodes are included auto).
+
+Who may talk to the backend (kept for the next runs):
+  --service-auth=, --agent-auth=, --proxy-auth=observe|warn|enforce
+                              observe (default) only counts who does not
+                              identify itself; the UI shows them.
+  --rotate-jwt                New JWT secret: re-encrypts what the old one
+                              seals, then rolls the backend. The old one is
+                              accepted between the services until, with every
+                              service up again, --rotate-jwt-finish.
 
 Features / external services:
   --no-gslb                   Disable the CoreDNS GSLB service.
@@ -151,6 +163,12 @@ for arg in "$@"; do
     --cert=*)              export ELCHI_TLS_CERT=${arg#*=} ;;
     --key=*)               export ELCHI_TLS_KEY=${arg#*=} ;;
     --tls-san=*)           export ELCHI_TLS_SAN=${arg#*=} ;;
+    --ca=*)                export ELCHI_TLS_CA_FILE=${arg#*=} ;;
+    --service-auth=*)      export ELCHI_SERVICE_AUTH=${arg#*=} ;;
+    --agent-auth=*)        export ELCHI_AGENT_AUTH=${arg#*=} ;;
+    --proxy-auth=*)        export ELCHI_XDS_AUTH=${arg#*=} ;;
+    --rotate-jwt)          export ELCHI_ROTATE_JWT=start ;;
+    --rotate-jwt-finish)   export ELCHI_ROTATE_JWT=finish ;;
     --no-gslb)             export ELCHI_INSTALL_GSLB=0 ;;
     --gslb-zone=*)         export ELCHI_GSLB_ZONE=${arg#*=} ;;
     --gslb-publish)        export ELCHI_GSLB_PUBLISH=1 ;;
@@ -484,15 +502,31 @@ tls_setup() {
       || log::warn "--cert SANs do not cover --main-address=${ELCHI_MAIN_ADDRESS} — clients hitting that name will fail TLS validation"
     install -m 0644 "$ELCHI_TLS_CERT" "${TLS_DIR}/server.crt"
     install -m 0600 "$ELCHI_TLS_KEY"  "${TLS_DIR}/server.key"
+    if [ -n "${ELCHI_TLS_CA_FILE:-}" ]; then
+      render::_ca_signs "$ELCHI_TLS_CA_FILE" "$ELCHI_TLS_CERT" \
+        || die "--ca did not sign --cert"
+      install -m 0644 "$ELCHI_TLS_CA_FILE" "${TLS_DIR}/ca.crt"
+    elif [ -f "${TLS_DIR}/ca.crt" ] && ! render::_ca_signs "${TLS_DIR}/ca.crt" "$ELCHI_TLS_CERT"; then
+      mv -f "${TLS_DIR}/ca.crt" "${TLS_DIR}/ca.crt.bak"
+      log::warn "the CA of before did not sign this --cert and is no longer named; clients that check the certificate cannot connect (give --ca, or turn their check off first in the UI)"
+    fi
     log::ok "installed operator-provided TLS material"
     return 0
   fi
 
+  # The CA of the certificates made here stays apart from the tree that goes to
+  # every node, and is made once: a new address renews the certificate only.
+  local ca_dir="${ELCHI_CA_DIR:-${ELCHI_ETC}.ca}" ours=0
   if [ -f "${TLS_DIR}/server.crt" ] && [ -f "${TLS_DIR}/server.key" ]; then
-    log::info "TLS material already present — preserving"
-    return 0
+    # An operator's certificate, or one from before there was a CA, is kept.
+    if [ -f "${ca_dir}/ca.crt" ] && render::_ca_signs "${ca_dir}/ca.crt" "${TLS_DIR}/server.crt"; then ours=1; fi
+    if [ "$ours" = 0 ] || tls_covers "${TLS_DIR}/server.crt"; then
+      log::info "TLS material already present — preserving"
+      return 0
+    fi
+    log::info "the certificate does not name every address: renewing it (same CA)"
   fi
-  log::step "Generating self-signed TLS certificate (10y, ECDSA-P256)"
+  log::step "Generating the TLS certificate (10y, ECDSA-P256, of this installation's CA)"
   # SANs: main-address + EVERY --nodes host (so hitting any node's edge by its
   # own IP/name doesn't trip a name mismatch) + overlay service name + loopback.
   # Extra names via --tls-san=<csv>. IPs get IP:, everything else DNS:.
@@ -507,14 +541,79 @@ tls_setup() {
   _add_san "$ELCHI_MAIN_ADDRESS"
   [ -n "${ELCHI_NODES:-}" ]   && while IFS= read -r _n; do _add_san "$_n"; done < <(csv_split "$ELCHI_NODES")
   [ -n "${ELCHI_TLS_SAN:-}" ] && while IFS= read -r _n; do _add_san "$_n"; done < <(csv_split "$ELCHI_TLS_SAN")
+  # A rerun need not repeat --tls-san, and a name somebody checks must not
+  # vanish with a renewal: the names of our certificate before stay.
+  if [ "$ours" = 1 ]; then
+    local _kept=''
+    while IFS= read -r _n; do
+      case "${_n%%:*}" in DNS) _t=DNS ;; 'IP Address') _t=IP ;; *) continue ;; esac
+      _n=${_n#*:}
+      case " ${_sans[*]#*:} " in *" $_n "*) continue ;; esac
+      _sans+=("$_t:$_n"); _kept+=" $_n"
+    done < <(openssl x509 -in "${TLS_DIR}/server.crt" -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr ',' '\n' | sed 's/^ *//')
+    [ -z "$_kept" ] || log::info "names of the certificate before are kept:${_kept} (without them: remove ${TLS_DIR}/server.crt, rerun)"
+  fi
   local san; san=$(IFS=,; printf '%s' "${_sans[*]}")
-  openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
-    -days 3650 -subj "/CN=${ELCHI_MAIN_ADDRESS}" \
-    -addext "subjectAltName=${san}" \
-    -keyout "${TLS_DIR}/server.key" -out "${TLS_DIR}/server.crt" >/dev/null 2>&1 \
-    || die "openssl self-signed certificate generation failed"
+  if [ ! -f "${ca_dir}/ca.crt" ] || [ ! -f "${ca_dir}/ca.key" ]; then
+    [ ! -f "${ca_dir}/ca.crt" ] || die "the CA's key ${ca_dir}/ca.key is missing: run this on the node that installed the stack"
+    install -d -m 0700 "$ca_dir"
+    ( umask 077
+      openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -days 7300 \
+        -subj "/O=elchi/CN=elchi-stack CA" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+        -keyout "${ca_dir}/ca.key.tmp" -out "${ca_dir}/ca.crt.tmp" >/dev/null 2>&1 ) || die "openssl failed to make the CA"
+    mv -f "${ca_dir}/ca.key.tmp" "${ca_dir}/ca.key"; mv -f "${ca_dir}/ca.crt.tmp" "${ca_dir}/ca.crt"
+  fi
+  printf 'subjectAltName=%s\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' "$san" > "${ca_dir}/leaf.ext"
+  ( umask 077
+    openssl req -new -nodes -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -subj "/CN=elchi-stack" \
+      -keyout "${ca_dir}/leaf.key" -out "${ca_dir}/leaf.csr" >/dev/null 2>&1 \
+      && openssl x509 -req -in "${ca_dir}/leaf.csr" -CA "${ca_dir}/ca.crt" -CAkey "${ca_dir}/ca.key" \
+           -set_serial "0x$(openssl rand -hex 8)" -days 3650 -sha256 -extfile "${ca_dir}/leaf.ext" \
+           -out "${ca_dir}/leaf.crt" >/dev/null 2>&1 ) || die "openssl certificate generation failed"
+  mv -f "${ca_dir}/leaf.key" "${TLS_DIR}/server.key"; mv -f "${ca_dir}/leaf.crt" "${TLS_DIR}/server.crt"
+  install -m 0644 "${ca_dir}/ca.crt" "${TLS_DIR}/ca.crt"
   chmod 0600 "${TLS_DIR}/server.key"; chmod 0644 "${TLS_DIR}/server.crt"
-  log::ok "self-signed certificate generated (${TLS_DIR})"
+  log::ok "certificate generated (${TLS_DIR})"
+}
+
+# tls_covers <cert> — does it name --main-address, every node and --tls-san?
+tls_covers() {
+  local h names
+  names=$(openssl x509 -in "$1" -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed 's/^ *//; s/^IP Address://; s/^DNS://')
+  while IFS= read -r h; do
+    [ -z "$h" ] || grep -qxF -- "$h" <<<"$names" || return 1
+  done < <(printf '%s\n' "$ELCHI_MAIN_ADDRESS"; csv_split "${ELCHI_NODES:-}"; csv_split "${ELCHI_TLS_SAN:-}")
+}
+
+# rotate_jwt — before the render. What the secret seals (the licence, ACME
+# credentials, HA keys, the proxies' keys) is re-encrypted first; only when that
+# went through does the secret change. The secrets travel in the environment.
+rotate_jwt() {
+  local prev="${SECRETS_DIR}/ELCHI_JWT_SECRET_PREVIOUS" cur="${SECRETS_DIR}/ELCHI_JWT_SECRET" new rc=0 v
+  case "${ELCHI_ROTATE_JWT:-}" in
+    '') return 0 ;;
+    finish)
+      [ -s "$prev" ] || die "no rotation of the JWT secret is under way"
+      : > "$prev"; log::ok "the previous JWT secret is no longer accepted"; return 0 ;;
+  esac
+  [ ! -s "$prev" ] || die "the last rotation is not finished: --rotate-jwt-finish first"
+  [ -s "$cur" ] || die "there is no JWT secret to rotate"
+  v=$(csv_split "$ELCHI_BACKEND_VARIANTS" | head -n1)
+  [ -f "${CONFIG_DIR}/config-prod-${v}.yaml" ] || die "there is no ${CONFIG_DIR}/config-prod-${v}.yaml: rotate without changing the version"
+  new=$(rand_hex 32)
+  log::step "Re-encrypting what the JWT secret seals"
+  ELCHI_REENCRYPT_OLD_SECRET=$(cat "$cur") ELCHI_REENCRYPT_NEW_SECRET=$new \
+    docker run --rm --network "${STACK_NAME}_elchi-net" -e ELCHI_REENCRYPT_OLD_SECRET -e ELCHI_REENCRYPT_NEW_SECRET \
+      -v "${CONFIG_DIR}/config-prod-${v}.yaml:/config/config-prod.yaml:ro" "$(stackgen::_backend_image "$v")" \
+      elchi-reencrypt --config /config/config-prod.yaml || rc=$?
+  case "$rc" in
+    0) ;;
+    2) log::warn "some values open with neither secret (listed above); they were unreadable before and stay as they are" ;;
+    *) die "re-encryption failed (exit ${rc}); the secret was NOT rotated" ;;
+  esac
+  ( umask 077; cat "$cur" > "${prev}.tmp"; printf '%s' "$new" > "${cur}.tmp" )
+  mv -f "${prev}.tmp" "$prev"; mv -f "${cur}.tmp" "$cur"
+  log::ok "JWT secret rotated; when every service is up again: --rotate-jwt-finish"
 }
 
 # ----- ClickHouse HA: create the Replicated database on each member --------
@@ -851,6 +950,7 @@ main() {
   if [ "$ELCHI_DRY_RUN" = "1" ]; then
     require_cmd openssl
     ELCHI_ETC="${GEN_DIR}"; CONFIG_DIR="${GEN_DIR}/config"; SECRETS_DIR="${GEN_DIR}/secrets"
+    export ELCHI_CA_DIR="${GEN_DIR}/ca"
     TLS_DIR="${GEN_DIR}/tls"; ELCHI_DASHBOARDS_DIR="${GEN_DIR}/grafana-dashboards"
     export ELCHI_ETC CONFIG_DIR SECRETS_DIR TLS_DIR ELCHI_DASHBOARDS_DIR
     etc_prepare
@@ -874,6 +974,7 @@ main() {
   etc_prepare
   copy_assets
   secrets::mint
+  rotate_jwt
   tls_setup
   render::all
   stackgen::generate

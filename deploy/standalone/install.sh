@@ -227,6 +227,8 @@ ELCHI_NON_INTERACTIVE=${ELCHI_NON_INTERACTIVE:-0}
 ELCHI_UPGRADE_MODE=${ELCHI_UPGRADE_MODE:-0}
 # 1 = --no-firewall, 0 = --firewall, empty = as the installation has it.
 ELCHI_NO_FIREWALL=${ELCHI_NO_FIREWALL:-}
+# 1 = --no-direct-agents: every agent connects through the front door.
+ELCHI_NO_DIRECT_AGENTS=${ELCHI_NO_DIRECT_AGENTS:-}
 ELCHI_CLUSTER_SOURCES=${ELCHI_CLUSTER_SOURCES:-}
 # Default: do NOT touch the OS. Operators run upgrade.sh frequently
 # (UI / backend variant churn) and don't expect every rerun to also
@@ -369,6 +371,11 @@ Op-mode
                                        installer this also removes, once, the
                                        "<port>/tcp from anywhere" rules of the
                                        cluster ports (yours look the same)
+  --no-direct-agents                  no agent dials the controller's gRPC port
+                                       (1960, no TLS) past the front door: it
+                                       answers only the front door from now on.
+                                       Without it an upgrade leaves the port
+                                       as open as it was, and says so
   --cluster-sources=<csv>             extra IPs / CIDRs the host firewall lets
                                        reach the cluster ports (mongo,
                                        registry, controller, control-plane,
@@ -553,6 +560,7 @@ parse_args() {
       --non-interactive)                      ELCHI_NON_INTERACTIVE=1 ;;
       --no-firewall)                          ELCHI_NO_FIREWALL=1 ;;
       --firewall)                             ELCHI_NO_FIREWALL=0 ;;
+      --no-direct-agents)                     ELCHI_NO_DIRECT_AGENTS=1 ;;
       --cluster-sources=*)                    ELCHI_CLUSTER_SOURCES=${1#*=} ;;
       --upgrade-os)                           ELCHI_UPGRADE_OS=1 ;;
       --no-upgrade-os)                        ELCHI_UPGRADE_OS=0 ;;
@@ -640,7 +648,7 @@ parse_args() {
   export ELCHI_GSLB_NAMESERVERS ELCHI_GSLB_REGIONS ELCHI_GSLB_TLS_SKIP_VERIFY
   export ELCHI_GSLB_TTL ELCHI_GSLB_SYNC_INTERVAL ELCHI_GSLB_TIMEOUT
   export ELCHI_GSLB_STATIC_RECORDS ELCHI_GSLB_SECRET ELCHI_GSLB_FORWARDERS
-  export ELCHI_CLUSTER_SOURCES
+  export ELCHI_CLUSTER_SOURCES ELCHI_NO_DIRECT_AGENTS
   export ELCHI_NON_INTERACTIVE ELCHI_NO_FIREWALL ELCHI_UPGRADE_OS ELCHI_UPGRADE_MODE ELCHI_DRY_RUN
   export ELCHI_NODE_INDEX ELCHI_NODE_HOST
   export ELCHI_SKIP_ORCHESTRATION
@@ -1460,6 +1468,11 @@ orchestrate() {
     fi
     [ -n "$hn" ] || die "could not determine hostname for node ${host}"
     log::node "$host" "system hostname: ${hn}"
+    # The controllers' and control planes' names are made of it: two nodes with
+    # one name would register as one and take each other's calls.
+    case ",${ELCHI_NODE_HOSTNAMES}," in
+      *",${hn},"*) die "node ${host} has the hostname '${hn}' of another node; give every node its own (hostnamectl set-hostname) and run again" ;;
+    esac
     ELCHI_NODE_HOSTNAMES="${ELCHI_NODE_HOSTNAMES}${ELCHI_NODE_HOSTNAMES:+,}${hn}"
   done
   export ELCHI_NODE_HOSTNAMES
@@ -1831,6 +1844,7 @@ _orchestrate_remote_phase() {
     --gslb-timeout="$ELCHI_GSLB_TIMEOUT" \
     $( [ "$ELCHI_GSLB_TLS_SKIP_VERIFY" = "1" ] && echo --gslb-tls-skip-verify ) \
     $( [ "$ELCHI_NO_FIREWALL" = "1" ] && echo --no-firewall ) \
+    $( [ "$ELCHI_NO_DIRECT_AGENTS" = "1" ] && echo --no-direct-agents ) \
     $( [ "$ELCHI_UPGRADE_OS" = "1" ] && echo --upgrade-os ) \
     $( [ "$ELCHI_UPGRADE_MODE" = "1" ] && echo --upgrade-mode ) \
     --non-interactive

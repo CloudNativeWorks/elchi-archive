@@ -100,7 +100,12 @@ Usage:
   elchi-stack show-secret <name>      print a stored credential
                                        (grafana | jwt | gslb | mongo-app | mongo-root |
                                         clickhouse | collector | all)
-  elchi-stack rotate-secret <name>    rotate JWT/GSLB/Grafana secret (cluster-wide restart for jwt/gslb)
+  elchi-stack rotate-secret <name>    rotate JWT/GSLB/Grafana secret (cluster-wide restart for jwt/gslb;
+                                      after jwt, once every node is up: jwt-finish)
+  elchi-stack auth-mode [who mode]    who may talk to the backend: services|agents|proxies
+                                      observe|warn|enforce (no arguments: show; cluster-wide restart)
+  elchi-stack drop-old-ca             end the overlap with the certificate from before the
+                                      installation had its own CA
   elchi-stack verify                  end-to-end cluster health check
                                        (registration logs, Envoy admin, listener ports)
 
@@ -1033,7 +1038,7 @@ cmd_set_cert() {
   [ -n "$main" ] || log::warn "could not determine main_address from topology.full.yaml — SAN coverage will NOT be checked"
   tls::validate_pair "$crt" "$key" "$main"
   if [ -n "$ca" ]; then
-    openssl verify -CAfile "$ca" "$crt" >/dev/null 2>&1 \
+    tls::_ca_signs "$ca" "$crt" \
       || log::warn "openssl verify against ${ca} failed — chain may be incomplete (missing intermediates?)"
   fi
 
@@ -1083,7 +1088,9 @@ rm -f ${TLS_CERT}.new ${TLS_KEY}.new ${TLS_CA}.new"
 export ELCHI_OS_FAMILY=\${ELCHI_OS_FAMILY:-\$( [ -f /etc/debian_version ] && echo debian || echo rhel )}
 tls::trust_ca_system_wide"
   fi
+  # The CA the backends name to agents and proxies follows the certificate.
   rscript+="
+renamed=0; if tls::refresh_setting; then renamed=1; fi
 systemctl restart elchi-envoy.service"
   if [ "$need_trust" = 1 ]; then
     # Controller restart is STRICT — the stale Go cert pool is exactly
@@ -1091,9 +1098,14 @@ systemctl restart elchi-envoy.service"
     # the node instead of being swallowed. The control-plane glob stays
     # tolerant (variant sets differ across clusters).
     rscript+="
-systemctl restart elchi-controller.service
-systemctl restart \"elchi-control-plane-*@*.service\" || true"
+renamed=1"
   fi
+
+  rscript+="
+if [ \"\$renamed\" = 1 ]; then
+  systemctl restart elchi-controller.service
+  systemctl restart \"elchi-control-plane-*@*.service\" || true
+fi"
 
   # ----- roll out, one node at a time; contain per-node failures -----
   # A dead/unreachable node must NOT abort the loop (set -e would
@@ -1121,8 +1133,10 @@ systemctl restart \"elchi-control-plane-*@*.service\" || true"
         export ELCHI_TLS_CERT_PATH="$crt" ELCHI_TLS_KEY_PATH="$key" ELCHI_TLS_CA_PATH="$ca"
         tls::_provided
         if [ "$need_trust" = 1 ]; then tls::trust_ca_system_wide; fi
+        renamed=$need_trust
+        if tls::refresh_setting; then renamed=1; fi
         systemctl restart elchi-envoy.service
-        if [ "$need_trust" = 1 ]; then
+        if [ "$renamed" = 1 ]; then
           # Strict controller restart / tolerant control-plane glob —
           # same rationale as the remote script above.
           systemctl restart elchi-controller.service
@@ -2230,7 +2244,15 @@ rotate::reencrypt_jwt() {
 }
 
 cmd_rotate_secret() {
-  local name=${1:?secret name required (one of: jwt, gslb, grafana)}
+  local name=${1:?secret name required (one of: jwt, jwt-finish, gslb, grafana)}
+
+  if [ "$name" = "jwt-finish" ]; then
+    [ -n "$(secrets::value ELCHI_JWT_SECRET_PREVIOUS || true)" ] || die "no rotation of the JWT secret is under way"
+    secrets::set ELCHI_JWT_SECRET_PREVIOUS ""
+    _ship_backend_config
+    log::ok "the previous JWT secret is no longer accepted"
+    return 0
+  fi
 
   # Grafana is a special case: the new password must also be pushed
   # into the live grafana DB via grafana-cli, and the rotation only
@@ -2249,70 +2271,101 @@ cmd_rotate_secret() {
   case "$name" in
     jwt)  var=ELCHI_JWT_SECRET;  key=$(rand_hex 32) ;;
     gslb) var=ELCHI_GSLB_SECRET; key=$(rand_alnum 48) ;;
-    *) die "unknown secret: $name (use jwt|gslb|grafana)" ;;
+    *) die "unknown secret: $name (use jwt|jwt-finish|gslb|grafana)" ;;
   esac
 
   if [ "$name" = jwt ]; then
+    [ -z "$(secrets::value ELCHI_JWT_SECRET_PREVIOUS || true)" ] \
+      || die "the last rotation is not finished: run 'elchi-stack rotate-secret jwt-finish' first"
     rotate::reencrypt_jwt "$key"
   fi
 
   log::info "rotating ${var}"
-  sed -i "s|^${var}=.*|${var}=${key}|" /etc/elchi/secrets.env
+  if [ "$name" = jwt ]; then
+    # The nodes restart one after the other: until the last has, its calls and
+    # sessions are of the secret before.
+    secrets::set ELCHI_JWT_SECRET_PREVIOUS "$(secrets::value ELCHI_JWT_SECRET)"
+  fi
+  secrets::set "$var" "$key"
+  _ship_backend_config
+  log::ok "${var} rotated and propagated"
+  if [ "$name" = jwt ]; then
+    log::warn "the previous secret is still accepted between the services; when every node is up again: elchi-stack rotate-secret jwt-finish"
+  fi
+}
 
-  # The secret is also baked into every variant's common.env (which is
-  # what the systemd units actually source). secrets.env is the source of
-  # truth, but rotation has to also re-render the per-variant common.env
-  # files and push them to every node — otherwise the restart picks up
-  # the OLD value and the rotation is silently a no-op.
-  log::info "re-rendering per-variant common.env on M1"
-  backend::render_per_version_configs
-
+# _ship_backend_config — bring secrets.env to every node, write its values into
+# the backend's configuration there and restart the backend, one node after the
+# other. The files are not rendered anew: the options of the install are not
+# known here, and a render without them would empty the address and the database.
+_ship_backend_config() {
   # SSH driver — credentials come from persisted /etc/elchi/orchestrator.env
   # via _ssh_setup, so this works without operator flags.
   _ssh_setup
 
-  # Walk every variant and ship its newly-rendered common.env to every
-  # remote node. Local node is already updated by render_per_version_configs.
-  local -a variants
-  mapfile -t variants < <(
-    awk '/^  backend_variants:/{f=1; next} f && /^    -/{print $2}
-         f && /^[a-zA-Z]/{exit}' /etc/elchi/topology.full.yaml
-  )
-
-  local host v
-  while IFS= read -r host; do
+  local host
+  while IFS= read -r host <&3; do
     [ -z "$host" ] && continue
     if ssh::is_local "$host"; then
-      # M1: secrets.env + every variant's common.env are already on disk.
-      # Restart everything that consumes them.
-      systemctl restart 'elchi-controller.service' 'elchi-control-plane-*@*.service' 'elchi-registry.service' 2>/dev/null || true
-    else
-      # M2/M3: ship secrets.env (for completeness/future tooling) + every
-      # variant's common.env, then restart. ssh::scp streams via
-      # `sudo install /dev/stdin` so we write straight to the final
-      # destination — no /tmp staging that systemd-tmpfiles or a
-      # reboot could evict between two SSH calls.
-      ssh::scp /etc/elchi/secrets.env "$host" /etc/elchi/secrets.env
-      for v in "${variants[@]}"; do
-        ssh::scp "/etc/elchi/${v}/common.env" "$host" "/etc/elchi/${v}/common.env"
-      done
-      # Fix up ownership and restart. secrets.env is root:root 0600 —
-      # no service reads it directly (per-variant common.env files are
-      # what systemd EnvironmentFiles), so tightening to root-only is
-      # safe. common.env stays root:elchi 0640 because backend service
-      # units run as the elchi user and DO read it via EnvironmentFile.
-      local remote_cmd="chown root:root /etc/elchi/secrets.env && chmod 0600 /etc/elchi/secrets.env"
-      for v in "${variants[@]}"; do
-        remote_cmd+=" && chown root:elchi /etc/elchi/${v}/common.env && chmod 0640 /etc/elchi/${v}/common.env"
-      done
-      remote_cmd+=' && systemctl restart "elchi-controller.service" "elchi-control-plane-*@*.service"'
-      # Explicit `bash -c`: ssh::run_sudo's contract is ARGV — a bare
-      # compound string double-escapes into "command not found" (127)
-      # on the remote. Same fix as cmd_retune / cmd_reload_envoy.
-      ssh::run_sudo "$host" bash -c "$remote_cmd"
+      backend::sync_from_secrets
+      systemctl restart 'elchi-registry.service' 'elchi-controller.service' 'elchi-control-plane-*@*.service' 2>/dev/null || true
+      continue
     fi
-  done < /etc/elchi/nodes.list
-  log::ok "${var} rotated and propagated"
+    # ssh::scp streams via `sudo install /dev/stdin` straight to the final
+    # destination — no /tmp staging, and no secret on a command line.
+    ssh::scp /etc/elchi/secrets.env "$host" /etc/elchi/secrets.env
+    # Explicit `bash -c`: ssh::run_sudo's contract is ARGV. A node without a
+    # registry has no such unit.
+    ssh::run_sudo "$host" bash -c "set -e
+chown root:root /etc/elchi/secrets.env
+chmod 0600 /etc/elchi/secrets.env
+. ${ELCHI_INSTALLER_ROOT}/lib/common.sh
+. ${ELCHI_INSTALLER_ROOT}/lib/secrets.sh
+. ${ELCHI_INSTALLER_ROOT}/lib/backend.sh
+backend::sync_from_secrets
+systemctl try-restart elchi-registry.service || true
+systemctl restart elchi-controller.service \"elchi-control-plane-*@*.service\""
+  done 3< /etc/elchi/nodes.list
+}
+
+# cmd_auth_mode [<agents|proxies|services> <observe|warn|enforce>]
+cmd_auth_mode() {
+  local who=${1:-} mode=${2:-} var
+  if [ -z "$who" ]; then
+    for var in ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH; do
+      mode=$(secrets::value "$var" || true)
+      printf '%s=%s\n' "$var" "${mode:-observe}"
+    done
+    return 0
+  fi
+  case "$who" in
+    services) var=ELCHI_SERVICE_AUTH ;;
+    agents)   var=ELCHI_AGENT_AUTH ;;
+    proxies)  var=ELCHI_XDS_AUTH ;;
+    *) die "usage: elchi-stack auth-mode [services|agents|proxies observe|warn|enforce]" ;;
+  esac
+  case "$mode" in
+    observe|warn) ;;
+    enforce) confirm "Refuse the ${who} that do not identify themselves, in every project? (the UI shows how many are not ready)" || die "aborted; nothing changed" ;;
+    *) die "usage: elchi-stack auth-mode [services|agents|proxies observe|warn|enforce]" ;;
+  esac
+  secrets::set "$var" "$mode"
+  _ship_backend_config
+  log::ok "${var}=${mode} on every node"
+}
+
+# cmd_drop_old_ca — end the overlap of a cluster that got its CA later than its
+# first certificate. Whoever holds only the certificate of before cannot
+# connect afterwards while checking: the UI (TLS trust) shows who does.
+cmd_drop_old_ca() {
+  [ -f "${ELCHI_TLS}/elchi-ca-before.crt" ] || die "there is no earlier CA in overlap"
+  confirm "Every agent and proxy that checks the certificate has the new CA (UI: TLS trust)?" || die "aborted; nothing changed"
+  mv -f "${ELCHI_TLS}/elchi-ca-before.crt" "${ELCHI_TLS}/elchi-ca-before.crt.old"
+  mv -f "${ELCHI_TLS}/elchi-ca-cross.crt" "${ELCHI_TLS}/elchi-ca-cross.crt.old"
+  cat "$TLS_SITE_CA" > "${TLS_CA}.tmp" && mv -f "${TLS_CA}.tmp" "$TLS_CA"
+  openssl x509 -in "$TLS_CERT" -out "${TLS_CERT}.tmp" && mv -f "${TLS_CERT}.tmp" "$TLS_CERT"
+  tls::_finalize_perms
+  log::ok "dropped on this node; rerun install.sh to bring it to the others"
 }
 
 # ----- dispatch ----------------------------------------------------------
@@ -2338,6 +2391,8 @@ case "${1:-}" in
   export-bundle)     shift; cmd_export_bundle "$@" ;;
   show-secret)       shift; cmd_show_secret "$@" ;;
   rotate-secret)     shift; cmd_rotate_secret "$@" ;;
+  auth-mode)         shift; cmd_auth_mode "$@" ;;
+  drop-old-ca)       shift; cmd_drop_old_ca "$@" ;;
   verify)            shift; cmd_verify "$@" ;;
   -h|--help|"")      usage ;;
   *) printf 'unknown subcommand: %s\n\n' "$1" >&2; usage; exit 2 ;;

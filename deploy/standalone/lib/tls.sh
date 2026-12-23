@@ -2,9 +2,10 @@
 # tls.sh — provision the TLS material that Envoy uses to terminate 443.
 #
 # Two modes:
-#   self-signed (default)  openssl generates a 10-year ECDSA-P256 cert
-#                          with a SAN list covering main_address +
-#                          --hostnames + every node's host IP.
+#   self-signed (default)  openssl generates the installation's CA and a
+#                          10-year ECDSA-P256 cert signed by it, with a SAN
+#                          list covering main_address + --hostnames + every
+#                          node's host IP.
 #   provided               Operator-supplied cert + key. Both PEM. Copied
 #                          into /etc/elchi/tls; never overwritten on rerun.
 #
@@ -17,6 +18,12 @@
 readonly TLS_CERT="${ELCHI_TLS}/server.crt"
 readonly TLS_KEY="${ELCHI_TLS}/server.key"
 readonly TLS_CA="${ELCHI_TLS}/ca.crt"
+# The installation's own CA, apart from the server's key. It is made once and
+# stays: a new address or node renews the server's certificate only, so agents
+# and proxies that check it (ELCHI_TLS_CA) keep their connection. Its key is on
+# M1 alone and is in no bundle.
+readonly TLS_SITE_CA="${ELCHI_TLS}/elchi-ca.crt"
+readonly TLS_SITE_CA_KEY="${ELCHI_TLS}/elchi-ca.key"
 
 # tls::setup [mode] — entry point. Reads ELCHI_TLS_MODE env (default
 # self-signed). Idempotent.
@@ -55,9 +62,14 @@ tls::_self_signed() {
 
   if [ -f "$TLS_CERT" ] && [ -f "$TLS_KEY" ]; then
     local regen_reason=''
-    if tls::_san_drift "$TLS_CERT" dns_dedup ips_dedup; then
+    if [ -f "$TLS_SITE_CA" ] && ! tls::_ca_signs "$TLS_SITE_CA" "$TLS_CERT"; then
+      # The way back from an operator's certificate: it may name every address
+      # and is not ours all the same.
+      regen_reason="is not of the installation's CA"
+      log::warn "clients that check the certificate against another CA than ${TLS_SITE_CA} cannot connect afterwards (UI: TLS trust shows who does)"
+    elif tls::_san_drift "$TLS_CERT" dns_dedup ips_dedup; then
       regen_reason="SAN list does not match current topology"
-    elif ! tls::_cert_is_ca "$TLS_CERT"; then
+    elif [ ! -f "$TLS_SITE_CA" ] && ! tls::_cert_is_ca "$TLS_CERT"; then
       # Self-heal certs minted before the CA:TRUE fix. A self-signed
       # CA:FALSE cert can't be installed as a system trust anchor by
       # RHEL/Alma/Rocky's p11-kit (update-ca-trust), so the backend's
@@ -71,11 +83,9 @@ tls::_self_signed() {
       log::warn "TLS cert ${regen_reason} — regenerating"
       log::info "old cert backed up to ${TLS_CERT}.bak (manual restore: cp -p ${TLS_CERT}.bak ${TLS_CERT})"
       cp -p "$TLS_CERT" "${TLS_CERT}.bak"
-      cp -p "$TLS_KEY"  "${TLS_KEY}.bak"
-      # Fall through to regenerate. Note: keys are NOT preserved — the
-      # regen below mints a new ECDSA keypair. That is intentional: a
-      # SAN refresh / CA-format fix on a self-signed cert is the right
-      # moment to also rotate key material.
+      ( umask 077; cp -p "$TLS_KEY" "${TLS_KEY}.bak" ); chmod 0600 "${TLS_KEY}.bak"
+      # Fall through to regenerate: a new server key, the same CA.
+      tls::_keep_names "$TLS_CERT"
     else
       log::info "reusing existing TLS material at ${ELCHI_TLS}"
       tls::_finalize_perms
@@ -83,8 +93,9 @@ tls::_self_signed() {
     fi
   fi
 
-  log::info "generating 10-year self-signed ECDSA-P256 certificate"
   require_cmd openssl
+  tls::_site_ca
+  log::info "generating a 10-year ECDSA-P256 certificate of the installation's CA"
 
   # openssl req config — explicit SAN block keeps RHEL/Ubuntu's various
   # openssl versions all happy.
@@ -102,19 +113,8 @@ tls::_self_signed() {
     echo
     echo "[v3_ext]"
     echo "subjectAltName       = @san"
-    # CA:TRUE — this self-signed cert is ALSO its own trust anchor
-    # (ca.crt is a copy of server.crt). RHEL/Alma/Rocky's update-ca-trust
-    # uses p11-kit, which refuses to install a CA:FALSE cert as a system
-    # trust anchor — so the backend's Go TLS client could not verify the
-    # front-door Envoy cert and the controller failed to register
-    # ("x509: certificate signed by unknown authority"). Debian's
-    # update-ca-certificates is laxer and accepted CA:FALSE, which is why
-    # this only bit RHEL-family hosts. CA:TRUE + keyCertSign makes the
-    # cert a valid anchor on BOTH families while still serving as the
-    # leaf (serverAuth EKU below). A self-signed cert acting as its own
-    # root is the standard snake-oil pattern; Go/Envoy/browsers accept it.
-    echo "basicConstraints     = critical,CA:TRUE"
-    echo "keyUsage             = critical,digitalSignature,keyEncipherment,keyCertSign"
+    echo "basicConstraints     = critical,CA:FALSE"
+    echo "keyUsage             = critical,digitalSignature,keyEncipherment"
     echo "extendedKeyUsage     = serverAuth"
     echo
     echo "[san]"
@@ -131,23 +131,124 @@ tls::_self_signed() {
   } > "$cnf"
 
   openssl ecparam -name prime256v1 -genkey -noout -out "${TLS_KEY}.tmp"
-  openssl req -new -x509 \
-    -key "${TLS_KEY}.tmp" \
-    -out "${TLS_CERT}.tmp" \
-    -days 3650 \
-    -config "$cnf" \
-    -extensions v3_ext 2>/dev/null \
-    || { rm -f "${TLS_KEY}.tmp" "${TLS_CERT}.tmp" "$cnf"; die "openssl failed to generate self-signed certificate"; }
-  rm -f "$cnf"
+  openssl req -new -key "${TLS_KEY}.tmp" -config "$cnf" -out "${TLS_CERT}.csr" 2>/dev/null \
+    && openssl x509 -req -in "${TLS_CERT}.csr" -CA "$TLS_SITE_CA" -CAkey "$TLS_SITE_CA_KEY" \
+         -set_serial "0x$(openssl rand -hex 8)" -days 3650 -sha256 \
+         -extfile "$cnf" -extensions v3_ext -out "${TLS_CERT}.tmp" 2>/dev/null \
+    || { rm -f "${TLS_KEY}.tmp" "${TLS_CERT}.tmp" "${TLS_CERT}.csr" "$cnf"; die "openssl failed to generate the server's certificate"; }
+  rm -f "$cnf" "${TLS_CERT}.csr"
+  # Shown after the server's own: with it a client that holds only the CA of
+  # before (see tls::_site_ca) still gets from this certificate to that one.
+  [ -f "${ELCHI_TLS}/elchi-ca-cross.crt" ] && cat "${ELCHI_TLS}/elchi-ca-cross.crt" >> "${TLS_CERT}.tmp"
 
   mv -f "${TLS_KEY}.tmp"  "$TLS_KEY"
   mv -f "${TLS_CERT}.tmp" "$TLS_CERT"
-  # CA == self (self-signed). Symlinking would be fragile if we later
-  # rotate; just copy.
-  cp -f "$TLS_CERT" "$TLS_CA"
+  # What clients are given: the CA, and the one before while it is in overlap.
+  cat "$TLS_SITE_CA" > "${TLS_CA}.tmp"
+  [ -f "${ELCHI_TLS}/elchi-ca-before.crt" ] && cat "${ELCHI_TLS}/elchi-ca-before.crt" >> "${TLS_CA}.tmp"
+  mv -f "${TLS_CA}.tmp" "$TLS_CA"
 
   tls::_finalize_perms
-  log::ok "wrote self-signed cert/key/ca to ${ELCHI_TLS} (10-year validity)"
+  log::ok "wrote cert/key/ca to ${ELCHI_TLS} (10-year validity)"
+}
+
+# tls::_site_ca — make the installation's CA, once. A cluster installed before
+# it has a self-signed server certificate that is its own anchor. Clients may
+# hold that one: it stays in ca.crt beside the new CA, and it signs the new CA
+# (elchi-ca-cross.crt), so whoever holds either verifies the new server
+# certificate. `elchi-stack drop-old-ca` ends the overlap.
+tls::_site_ca() {
+  [ -f "$TLS_SITE_CA" ] && [ -f "$TLS_SITE_CA_KEY" ] && return 0
+  if [ -f "$TLS_CERT" ] && openssl x509 -in "$TLS_CERT" -noout -issuer 2>/dev/null | grep -q 'elchi-stack CA'; then
+    die "the server's certificate is of the installation's CA, and its key ${TLS_SITE_CA_KEY} is not here: run this on the first node, which has it"
+  fi
+  [ ! -f "$TLS_SITE_CA" ] || die "the CA's key ${TLS_SITE_CA_KEY} is missing: run this on the first node, which has it"
+  log::info "making the installation's CA (${TLS_SITE_CA})"
+  local cnf
+  cnf=$(mktemp)
+  cat > "$cnf" <<'EOF'
+[req]
+distinguished_name = dn
+prompt             = no
+[dn]
+CN = elchi-stack CA
+O  = elchi
+[ca_ext]
+basicConstraints     = critical,CA:TRUE
+keyUsage             = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+EOF
+  ( umask 077; openssl ecparam -name prime256v1 -genkey -noout -out "${TLS_SITE_CA_KEY}.tmp" ) \
+    && openssl req -new -x509 -key "${TLS_SITE_CA_KEY}.tmp" -config "$cnf" -extensions ca_ext \
+         -days 7300 -sha256 -out "${TLS_SITE_CA}.tmp" 2>/dev/null \
+    || { rm -f "${TLS_SITE_CA_KEY}.tmp" "${TLS_SITE_CA}.tmp" "$cnf"; die "openssl failed to make the CA"; }
+  if [ -f "$TLS_CERT" ] && [ -f "$TLS_KEY" ] && tls::_cert_is_ca "$TLS_CERT"; then
+    openssl req -new -key "${TLS_SITE_CA_KEY}.tmp" -config "$cnf" -out "${cnf}.csr" 2>/dev/null \
+      && openssl x509 -req -in "${cnf}.csr" -CA "$TLS_CERT" -CAkey "$TLS_KEY" \
+           -set_serial "0x$(openssl rand -hex 8)" -days 3650 -sha256 \
+           -extfile "$cnf" -extensions ca_ext -out "${ELCHI_TLS}/elchi-ca-cross.crt" 2>/dev/null \
+      && openssl x509 -in "$TLS_CERT" -out "${ELCHI_TLS}/elchi-ca-before.crt" \
+      || { rm -f "$cnf" "${cnf}.csr" "${TLS_SITE_CA_KEY}.tmp" "${TLS_SITE_CA}.tmp" "${ELCHI_TLS}/elchi-ca-cross.crt"; die "openssl failed to sign the new CA with the one before"; }
+  fi
+  rm -f "$cnf" "${cnf}.csr"
+  mv -f "${TLS_SITE_CA_KEY}.tmp" "$TLS_SITE_CA_KEY"
+  mv -f "${TLS_SITE_CA}.tmp" "$TLS_SITE_CA"
+  chown root:root "$TLS_SITE_CA_KEY" 2>/dev/null || true
+  chmod 0600 "$TLS_SITE_CA_KEY"; chmod 0644 "$TLS_SITE_CA"
+}
+
+# tls::_ca_signs <ca file> <cert file> — the one rule for naming a CA and for
+# keeping a certificate: that file verifies that certificate (and what is shown
+# with it). The host's own store has no say: it knows public CAs, and ours.
+tls::_ca_signs() {
+  SSL_CERT_FILE=/nonexistent SSL_CERT_DIR=/nonexistent \
+    openssl verify -partial_chain -CAfile "$1" -untrusted "$2" "$2" >/dev/null 2>&1
+}
+
+# tls::_keep_names <cert> — add the names of a certificate of ours to
+# dns_dedup / ips_dedup: a rerun need not repeat --hostnames, and a name
+# somebody checks must not vanish with a renewal.
+tls::_keep_names() {
+  local n kept='' have
+  case "$(openssl x509 -in "$1" -noout -issuer 2>/dev/null)" in *elchi-stack*) ;; *) return 0 ;; esac
+  have=$(printf '%s\n' "${dns_dedup[@]}" "${ips_dedup[@]}")
+  while IFS= read -r n; do
+    case "$n" in IP*:0:0:0:0:0:0:0:1) continue ;; esac
+    ! grep -qxiF -- "${n#*:}" <<<"$have" || continue
+    case "$n" in
+      DNS:*) dns_dedup+=("${n#*:}") ;;
+      IP*:*) ips_dedup+=("${n#*:}") ;;
+      *) continue ;;
+    esac
+    kept+=" ${n#*:}"
+  done < <(openssl x509 -in "$1" -noout -ext subjectAltName 2>/dev/null | tail -n +2 | tr ',' '\n' | sed 's/^ *//')
+  [ -z "$kept" ] || log::info "names of the certificate before are kept:${kept} (without them: remove ${TLS_CERT}, rerun)"
+}
+
+# tls::ca_setting — ELCHI_TLS_CA for the backend: ca.crt when it holds a CA and
+# that CA signed the certificate Envoy shows. Nothing for an operator's
+# certificate that came without its CA: checking against the server's own
+# certificate would end at its renewal. Setting it turns no check on; that is
+# done per client in the UI.
+tls::ca_setting() {
+  case "${ELCHI_TLS_ENABLED:-true}" in true|True|TRUE|1|yes) ;; *) return 0 ;; esac
+  if [ -f "$TLS_CA" ] && tls::_cert_is_ca "$TLS_CA" && tls::_ca_signs "$TLS_CA" "$TLS_CERT"; then printf '%s' "$TLS_CA"; fi
+}
+
+# tls::refresh_setting — bring ELCHI_TLS_CA of the rendered backend configs in
+# step after a certificate change outside of an install (set-cert). True when
+# one changed: the backends read it at their start.
+tls::refresh_setting() {
+  local f want changed=1
+  want="ELCHI_TLS_CA: \"$(tls::ca_setting)\""
+  for f in "${ELCHI_ETC}"/*/config-prod.yaml; do
+    [ -f "$f" ] && grep -q '^ELCHI_TLS_CA:' "$f" || continue
+    ! grep -qE '^ELCHI_TLS_ENABLED: *"?false' "$f" || continue
+    ! grep -qxF -- "$want" "$f" || continue
+    sed -i.tmp "s|^ELCHI_TLS_CA:.*|${want}|" "$f" && rm -f "${f}.tmp"
+    changed=0
+  done
+  return "$changed"
 }
 
 # tls::_compute_san_lists — populate caller-scoped `dns_dedup` and
@@ -347,29 +448,23 @@ tls::_provided() {
 
   tls::validate_pair "$ELCHI_TLS_CERT_PATH" "$ELCHI_TLS_KEY_PATH" "${ELCHI_MAIN_ADDRESS:-}"
 
-  # Detect a REAL pre-existing CA chain BEFORE overwriting server.crt:
-  # ca.crt distinct from the leaf means the operator installed a
-  # genuine chain earlier (--ca or set-cert's ca arg). A leaf-only
-  # rotation rerun that omits --ca must NOT clobber that chain with the
-  # new leaf — bundle::build ships ca.crt as every future node's trust
-  # anchor, and a CA:FALSE leaf can't anchor RHEL's p11-kit.
-  #
-  # EXCEPTION: when the NEW cert is SELF-SIGNED it is its own anchor —
-  # keeping the old chain would (re)trust a CA that has nothing to do
-  # with what envoy now serves, so ca.crt must become the new leaf.
-  local keep_existing_ca=0 new_issuer new_subject
-  new_issuer=$(openssl x509 -in "$ELCHI_TLS_CERT_PATH" -noout -issuer 2>/dev/null)
-  new_subject=$(openssl x509 -in "$ELCHI_TLS_CERT_PATH" -noout -subject 2>/dev/null)
-  if [ -z "${ELCHI_TLS_CA_PATH:-}" ] && [ -f "$TLS_CA" ] && [ -f "$TLS_CERT" ] \
-     && ! cmp -s "$TLS_CA" "$TLS_CERT" \
-     && [ "${new_issuer#issuer=}" != "${new_subject#subject=}" ]; then
-    keep_existing_ca=1
-    # Keeping the chain only makes sense if the new leaf actually
-    # chains to it — a rotation to a DIFFERENT private CA that forgot
-    # --ca would otherwise silently pin the old, unrelated anchor.
-    if ! openssl verify -CAfile "$TLS_CA" "$ELCHI_TLS_CERT_PATH" >/dev/null 2>&1; then
-      log::warn "new certificate does NOT verify against the kept CA chain at ${TLS_CA}"
-      log::warn "  if this cert comes from a DIFFERENT CA, rerun with --ca=<new-chain> — otherwise controllers and new nodes will reject it (x509: unknown authority)"
+  # A leaf-only rotation that omits --ca must NOT clobber the chain the
+  # operator gave earlier with the new leaf — bundle::build ships ca.crt as
+  # every future node's trust anchor, and a CA:FALSE leaf can't anchor RHEL's
+  # p11-kit. But only a chain that signed the NEW certificate is kept: the CA
+  # of another one (elchi's own, or a CA from before) would have the clients
+  # check against something Envoy never shows.
+  local keep_existing_ca=0
+  if [ -n "${ELCHI_TLS_CA_PATH:-}" ]; then
+    [ ! -f "$ELCHI_TLS_CA_PATH" ] || tls::_ca_signs "$ELCHI_TLS_CA_PATH" "$ELCHI_TLS_CERT_PATH" \
+      || log::warn "the given CA did not sign this certificate (intermediates missing in --cert?): it is not named to agents and proxies"
+  elif [ -f "$TLS_CA" ]; then
+    if tls::_ca_signs "$TLS_CA" "$ELCHI_TLS_CERT_PATH"; then
+      keep_existing_ca=1
+    elif ! cmp -s "$TLS_CA" "$TLS_CERT"; then
+      cp -p "$TLS_CA" "${TLS_CA}.bak"
+      log::warn "the CA of before (now ${TLS_CA}.bak) did not sign this certificate and is no longer named: clients that check cannot connect"
+      log::warn "  give --ca=<chain> for a private CA; for a public one turn their check off first (UI: TLS trust)"
     fi
   fi
 
@@ -378,7 +473,7 @@ tls::_provided() {
   if [ -n "${ELCHI_TLS_CA_PATH:-}" ] && [ -f "$ELCHI_TLS_CA_PATH" ]; then
     install -m 0644 -o root -g "$ELCHI_GROUP" "$ELCHI_TLS_CA_PATH" "$TLS_CA"
   elif [ "$keep_existing_ca" = 1 ]; then
-    log::info "keeping existing CA chain at ${TLS_CA} (distinct from the leaf; pass --ca to replace it)"
+    log::info "keeping existing CA chain at ${TLS_CA} (it signed the certificate; pass --ca to replace it)"
   else
     # Self-signed-style fallback: ca.crt tracks the live leaf so the
     # bundle never ships a stale anchor.
