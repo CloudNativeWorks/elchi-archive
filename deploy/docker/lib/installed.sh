@@ -101,6 +101,10 @@ installed::read() {
 
   _conf ELCHI_CORS_ALLOWED_ORIGINS ELCHI_CORS_ALLOWED_ORIGINS
   _conf ELCHI_JWT_ACCESS_TOKEN_DURATION ELCHI_JWT_ACCESS_TOKEN_DURATION; _conf ELCHI_JWT_REFRESH_TOKEN_DURATION ELCHI_JWT_REFRESH_TOKEN_DURATION
+  # Not set by an installation from before.
+  settings::now ELCHI_OUTBOUND_LOOPBACK_PORTS "$(sed -nE 's/^ELCHI_OUTBOUND_LOOPBACK_PORTS: *"(.*)" *$/\1/p' "$conf" 2>/dev/null || true)"
+  v=$(sed -nE 's/^ELCHI_TRUSTED_PROXIES: *"(.*)" *$/\1/p' "$conf" 2>/dev/null || true)
+  settings::now ELCHI_TRUSTED_PROXIES "$(proxies::untrusted "$v" "${SETTINGS_NOW[ELCHI_NODES]:-}")"
   settings::take ELCHI_LOG_LEVEL "$conf" '^  level: *([^ ]*)'; settings::take ELCHI_LOG_FORMAT "$conf" '^  format: *([^ ]*)'
   settings::take ELCHI_ENABLE_DEMO "$ui" '^ *ENABLE_DEMO: *(true|false)'
   settings::take ELCHI_UI_PORT "${CONFIG_DIR}/envoy.yaml" '.*address: tasks\.elchi-ui, port_value: *([0-9]+)'

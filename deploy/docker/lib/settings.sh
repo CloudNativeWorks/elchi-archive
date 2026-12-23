@@ -58,6 +58,28 @@ settings::take() {
   if [ -n "$v" ]; then SETTINGS_NOW[$1]=${v#=}; else SETTINGS_UNREAD+=" $1"; return 1; fi
 }
 
+# proxies::check — the two lists about addresses; the controller does not start
+# with one it cannot read.
+proxies::check() {
+  [[ "${ELCHI_OUTBOUND_LOOPBACK_PORTS:-}" =~ ^[0-9,\ ]*$ ]] || { echo "--outbound-loopback-ports: a comma separated list of ports, not '${ELCHI_OUTBOUND_LOOPBACK_PORTS}'" >&2; exit 1; }
+  [[ "${ELCHI_TRUSTED_PROXIES:-}" =~ ^(auto|none|[0-9A-Fa-f.:/]+|[,\ ])*$ ]] || { echo "--trusted-proxies: a comma separated list of addresses and networks, auto or none, not '${ELCHI_TRUSTED_PROXIES}'" >&2; exit 1; }
+}
+# proxies::trusted <nodes, comma separated> — the setting, and with auto in it
+# every node: each one's front door serves every controller, and a node may have
+# a public address.
+proxies::trusted() {
+  local t=${ELCHI_TRUSTED_PROXIES:-auto} n; t=${t// /}
+  case ",$t," in *,auto,*) for n in ${1//,/ }; do [[ "$n" =~ ^[0-9.]+$|: ]] && t+=",$n"; done ;; esac
+  printf '%s' "$t"
+}
+# proxies::untrusted <rendered> <nodes> — the setting proxies::trusted was given.
+proxies::untrusted() {
+  local n out=''
+  case ",$1," in *,auto,*) ;; *) printf '%s' "${1:-auto}"; return 0 ;; esac
+  for n in ${1//,/ }; do case ",${2// /}," in *",$n,"*) ;; *) out+="${out:+,}$n" ;; esac; done
+  printf '%s' "$out"
+}
+
 # settings::mongo_options <file> — for installed::read, after the parts of the
 # database: from the collector's address in <file>, only the options that have
 # no part of their own. Installers before this one wrote the login into it as it

@@ -233,6 +233,7 @@ ELCHI_JWT_SECRET=${jwt_secret}
 ELCHI_JWT_ACCESS_TOKEN_DURATION=${ELCHI_JWT_ACCESS_TOKEN_DURATION:-1h}
 ELCHI_JWT_REFRESH_TOKEN_DURATION=${ELCHI_JWT_REFRESH_TOKEN_DURATION:-5h}
 ELCHI_CORS_ALLOWED_ORIGINS=${ELCHI_CORS_ALLOWED_ORIGINS:-*}
+ELCHI_OUTBOUND_LOOPBACK_PORTS=${ELCHI_OUTBOUND_LOOPBACK_PORTS:-}
 
 # --- Backend listen ports (per-variant defaults — replica overrides override these) ---
 # Controller HTTP / REST API port (Helm chart default: 8099).
@@ -372,6 +373,11 @@ ELCHI_TLS_CA: "${tls_ca}"
 ELCHI_JWT_ACCESS_TOKEN_DURATION: "${ELCHI_JWT_ACCESS_TOKEN_DURATION:-1h}"
 ELCHI_JWT_REFRESH_TOKEN_DURATION: "${ELCHI_JWT_REFRESH_TOKEN_DURATION:-5h}"
 ELCHI_CORS_ALLOWED_ORIGINS: "${ELCHI_CORS_ALLOWED_ORIGINS:-*}"
+# Ports of this node's own host the controller may connect to for an address
+# from the settings (--outbound-loopback-ports).
+ELCHI_OUTBOUND_LOOPBACK_PORTS: "${ELCHI_OUTBOUND_LOOPBACK_PORTS:-}"
+# Whose X-Forwarded-For is taken for a client's address (--trusted-proxies).
+ELCHI_TRUSTED_PROXIES: "$(proxies::trusted "$(paste -sd, "${ELCHI_ETC}/nodes.list" 2>/dev/null || true)")"
 
 # Backend listen ports — read by:
 #   * controller HTTP server   (pkg/httpserver/httpserver.go)        → CONTROLLER_PORT

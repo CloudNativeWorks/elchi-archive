@@ -84,7 +84,7 @@ mode as it was.
 (`--cert= --key=`) · `--no-gslb` / `--gslb-zone=` / `--gslb-publish` ·
 `--no-collector` · `--mongo=local|external` (`--mongo-uri=`, or the parts:
 `--mongo-hosts=` … see `--help`) · `--clickhouse=…` ·
-`--vm=…` · `--grafana-user= --grafana-password=` · `--enable-demo` ·
+`--vm=…` · `--grafana-user= --grafana-password=` · `--enable-demo` · `--outbound-loopback-ports=` · `--trusted-proxies=` ·
 `--service-auth=` / `--agent-auth=` / `--proxy-auth=observe|warn|enforce` ·
 `--rotate-jwt`, then `--rotate-jwt-finish` ·
 `--no-tune-host` · `--offline=<tar>` · `--stack-name=` ·

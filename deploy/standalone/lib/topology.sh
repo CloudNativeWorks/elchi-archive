@@ -492,6 +492,7 @@ topology::compute() {
     # reruns honest.
     printf '  internal_communication: %s\n' "${ELCHI_INTERNAL_COMMUNICATION:-false}"
     printf '  cors_origins: %s\n'       "$(topology::_csv "${ELCHI_CORS_ALLOWED_ORIGINS:-*}")"
+    printf '  outbound_loopback_ports: %s\n' "$(topology::_csv "${ELCHI_OUTBOUND_LOOPBACK_PORTS:-}")"
     printf '  jwt_access_duration: %s\n'  "${ELCHI_JWT_ACCESS_TOKEN_DURATION:-1h}"
     printf '  jwt_refresh_duration: %s\n' "${ELCHI_JWT_REFRESH_TOKEN_DURATION:-5h}"
     printf '  log_level: %s\n'          "${ELCHI_LOG_LEVEL:-info}"

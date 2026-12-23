@@ -57,6 +57,10 @@ installed::read() {
   done
   _topo ELCHI_CORS_ALLOWED_ORIGINS cors_origins
   _topo ELCHI_JWT_ACCESS_TOKEN_DURATION jwt_access_duration; _topo ELCHI_JWT_REFRESH_TOKEN_DURATION jwt_refresh_duration
+  # Not set by an installation from before.
+  settings::now ELCHI_OUTBOUND_LOOPBACK_PORTS "$(sed -nE 's/^ELCHI_OUTBOUND_LOOPBACK_PORTS: *"(.*)" *$/\1/p' "$conf" 2>/dev/null || true)"
+  v=$(sed -nE 's/^ELCHI_TRUSTED_PROXIES: *"(.*)" *$/\1/p' "$conf" 2>/dev/null || true)
+  settings::now ELCHI_TRUSTED_PROXIES "$(proxies::untrusted "$v" "${SETTINGS_NOW[ELCHI_NODES]:-}")"
   _topo ELCHI_ENABLE_DEMO enable_demo; _topo ELCHI_LOG_LEVEL log_level; _topo ELCHI_LOG_FORMAT log_format
 
   for key in ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH; do

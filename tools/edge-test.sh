@@ -615,7 +615,7 @@ all=(--nodes=10.0.0.1,10.0.0.2 --main-address=elchi.example.com --port=8443 --ho
   --clickhouse=external "--clickhouse-uri=clickhouse://c:s@ch.example.com:9000/ev?x=1&y=2" --clickhouse-version=25.1 --clickhouse-database=ev --collector-retention-days=30
   --grafana-allow-plugin=pl --no-gslb --gslb-zone=z.example.com --gslb-admin-email=a@example.com --gslb-nameservers=ns1:10.0.0.1 --gslb-regions=eu --gslb-tls-skip-verify
   --gslb-ttl=60 --gslb-sync-interval=2m --gslb-timeout=9s --gslb-static-records=x:1.2.3.4 --gslb-forwarders=1.1.1.1
-  --cors-origins=https://ui.example.com --jwt-access-duration=2h --jwt-refresh-duration=9h --enable-demo --log-level=debug --log-format=json
+  --outbound-loopback-ports=8389,5000 --trusted-proxies=auto,203.0.113.7 --cors-origins=https://ui.example.com --jwt-access-duration=2h --jwt-refresh-duration=9h --enable-demo --log-level=debug --log-format=json
   --service-auth=enforce --agent-auth=warn --proxy-auth=enforce --cluster-sources=192.0.2.7)
 N=1; run "${all[@]}" --backend-version="$V"
 yes "every setting is given in the first run" [ "$(grep -E '=$' /t/state.1)" = ELCHI_MONGO_URI= ]
@@ -624,6 +624,9 @@ N=2; run --backend-version="$V"
 check "a re-run without a flag" /t/state.1 /t/state.2
 check "and its backend configuration, but for the rotation" <(sed 's/^ELCHI_JWT_SECRET_PREVIOUS: ""/ELCHI_JWT_SECRET_PREVIOUS: "the-one-before"/' /t/config.1) /t/config.2
 yes "the modes are the given ones" [ "$(grep -oE '^ELCHI_(SERVICE|AGENT|XDS)_AUTH: "[a-z]+"' /t/config.2 | paste -sd, -)" = 'ELCHI_SERVICE_AUTH: "enforce",ELCHI_AGENT_AUTH: "warn",ELCHI_XDS_AUTH: "enforce"' ]
+yes "whose word is taken for an address, the nodes with auto" [ "$(grep -E '^ELCHI_(OUTBOUND_LOOPBACK_PORTS|TRUSTED_PROXIES):' /t/config.2 | cut -d' ' -f2 | paste -sd' ' -)" = '"8389,5000" "auto,203.0.113.7,10.0.0.1,10.0.0.2"' ]
+stops "a list the controller could not read is refused" 'trusted-proxies: a comma' --trusted-proxies=lb.example.com
+stops "of ports, too" 'loopback-ports: a comma' --outbound-loopback-ports=ldap
 yes "CONTROLLER_ID is left to each host's name" [ "$(grep -c '^CONTROLLER_ID' /t/config.2)" = 0 ]
 yes "the settings are root's alone" [ "$(stat -c %a /etc/elchi/settings.env)" = 600 ]
 # what node 2 is told is what node 1 has; credentials travel in a file
@@ -705,7 +708,7 @@ BODY
 )
 IN
 ) || out+=$'\n'"stopped"
-  same "keep, standalone" "$out" 46
+  same "keep, standalone" "$out" 49
 }
 keep_swarm(){
   local out
@@ -740,7 +743,7 @@ V=$1
 all=(--nodes=h1,h2 --main-address=elchi.example.com --port=8443 --tls-san=a.example.com --image-repo=r.example/x --no-ssh --ssh-user=me --ssh-port=2222 --ssh-key=/k --no-tune-host --overlay-mtu=1400
   "--placement-m1=node.labels.a == b" --mongo=external "--mongo-uri=mongodb://u:p%20w@m1:27018/mydb?tls=true&x=1" --mongo-hosts=m1:27018 --mongo-username=u "--mongo-password=p w" --mongo-database=mydb --mongo-replicaset=rs9
   --no-collector --clickhouse=external "--clickhouse-uri=clickhouse://c:s@ch:9000/ev?a=1&b=2" --vm=external --vm-endpoint=http://vm.example.com:8428
-  --no-gslb --gslb-zone=z.example.com --gslb-publish --gslb-forwarders=1.1.1.1 --gslb-regions=eu --enable-demo --log-level=debug --ui-port=8088
+  --no-gslb --gslb-zone=z.example.com --gslb-publish --gslb-forwarders=1.1.1.1 --gslb-regions=eu --enable-demo --log-level=debug --ui-port=8088 --outbound-loopback-ports=8389 --trusted-proxies=203.0.113.0/24
   --service-auth=enforce --agent-auth=warn --proxy-auth=enforce)
 N=1; run "${all[@]}" --backend-version="$1"
 yes "the flags' settings are there" [ "$(grep -c '=.' /t/state.1)" -ge 30 ]
@@ -750,6 +753,8 @@ check "a re-run without a flag" /t/state.1 /t/state.2
 check "and its backend configuration, but for the rotation" <(sed 's/^ELCHI_JWT_SECRET_PREVIOUS: ""/ELCHI_JWT_SECRET_PREVIOUS: "the-one-before"/' /t/config.1) /t/config.2
 check "and its services" <(sed 's/cfghash: .*//' /t/stack.1) <(sed 's/cfghash: .*//' /t/stack.2)
 yes "the modes are the given ones" [ "$(grep -oE '^ELCHI_(SERVICE|AGENT|XDS)_AUTH: "[a-z]+"' /t/config.2 | paste -sd, -)" = 'ELCHI_SERVICE_AUTH: "enforce",ELCHI_AGENT_AUTH: "warn",ELCHI_XDS_AUTH: "enforce"' ]
+yes "whose word is taken for an address" [ "$(grep -E '^ELCHI_(OUTBOUND_LOOPBACK_PORTS|TRUSTED_PROXIES):' /t/config.2 | cut -d' ' -f2 | paste -sd' ' -)" = '"8389" "203.0.113.0/24"' ]
+stops "a list the controller could not read is refused" 'trusted-proxies: a comma' --trusted-proxies=lb.example.com
 yes "the controllers have a name each, and none is set for all" [ "$(awk '/^  elchi-controller-/{f=1} f && $1 == "hostname:" {print $2; f=0}' /t/stack.2 | paste -sd, -) $(grep -c '^CONTROLLER_ID' /t/config.2)" = "node1,node2 0" ]
 yes "the settings are root's alone" [ "$(stat -c %a /etc/elchi/secrets/settings.env)" = 600 ]
 yes "only what a container mounts is readable for it" [ "$(find /etc/elchi/secrets -type f -perm /077 -printf '%f\n' | sort | paste -sd, -)" = ELCHI_GRAFANA_PASSWORD ]
@@ -799,7 +804,7 @@ BODY
 )
 IN
 ) || out+=$'\n'"stopped"
-  same "keep, swarm" "$out" 31
+  same "keep, swarm" "$out" 33
 }
 # What happens to the files themselves: a full disk, a rotation that fails, what
 # a node says of itself. The installers' own functions, with stubs around them.

@@ -63,7 +63,7 @@ SETTINGS_KEPT="ELCHI_NODES ELCHI_MAIN_ADDRESS ELCHI_PORT ELCHI_TLS_ENABLED ELCHI
   ELCHI_INSTALL_GSLB ELCHI_GSLB_ZONE ELCHI_GSLB_PUBLISH ELCHI_GSLB_ADMIN_EMAIL ELCHI_GSLB_FORWARDERS
   ELCHI_GSLB_REGIONS ELCHI_GSLB_TLS_SKIP_VERIFY ELCHI_GSLB_TTL ELCHI_GSLB_SYNC_INTERVAL ELCHI_GSLB_TIMEOUT
   ELCHI_CORS_ALLOWED_ORIGINS ELCHI_JWT_ACCESS_TOKEN_DURATION ELCHI_JWT_REFRESH_TOKEN_DURATION
-  ELCHI_ENABLE_DEMO ELCHI_LOG_LEVEL ELCHI_LOG_FORMAT ELCHI_UI_PORT ELCHI_UI_API_URL"
+  ELCHI_OUTBOUND_LOOPBACK_PORTS ELCHI_TRUSTED_PROXIES ELCHI_ENABLE_DEMO ELCHI_LOG_LEVEL ELCHI_LOG_FORMAT ELCHI_UI_PORT ELCHI_UI_API_URL"
 SETTINGS_KEPT=$(printf '%s ' $SETTINGS_KEPT) # one line: settings.sh looks a name up between spaces
 SETTINGS_NO_FLAG="ELCHI_TLS_ENABLED ELCHI_VM_RETENTION ELCHI_COLLECTOR_RETENTION_DAYS ELCHI_CLICKHOUSE_DATABASE ELCHI_CLICKHOUSE_TABLE
   ELCHI_GSLB_ADMIN_EMAIL ELCHI_GSLB_TLS_SKIP_VERIFY ELCHI_GSLB_TTL ELCHI_GSLB_SYNC_INTERVAL ELCHI_GSLB_TIMEOUT ELCHI_GSLB_PUBLISH
@@ -143,6 +143,13 @@ Features / external services:
   --grafana-user=<u> --grafana-password=<p>
   --enable-demo               Enable UI demo mode.
   --log-level=<level>         (default: info)
+  --outbound-loopback-ports=<csv>
+                              Ports of the controller's own host it may connect
+                              to for a configured address (default: none)
+  --trusted-proxies=<csv>     addresses or networks of the proxies before the front
+                              door (a load balancer): the client's address in the
+                              audit log and the sign-in delays is the one they
+                              name (default: auto, the front door alone)
 
 Multi-node (standalone parity — run ONCE on M1; it fans out over SSH):
   --nodes=<csv>               Node IPs or hostnames (the FIRST is M1, where you
@@ -246,6 +253,8 @@ for arg in "$@"; do
     --enable-demo)         export ELCHI_ENABLE_DEMO=true ;;
     --no-demo)             export ELCHI_ENABLE_DEMO=false ;;
     --log-level=*)         export ELCHI_LOG_LEVEL=${arg#*=} ;;
+    --outbound-loopback-ports=*) export ELCHI_OUTBOUND_LOOPBACK_PORTS=${arg#*=} ;;
+    --trusted-proxies=*)   export ELCHI_TRUSTED_PROXIES=${arg#*=} ;;
     --ui-port=*)           export ELCHI_UI_PORT=${arg#*=} ;;
     --offline=*)           OFFLINE_BUNDLE=${arg#*=} ;;
     --stack-name=*)        STACK_NAME=${arg#*=} ;;
@@ -297,6 +306,9 @@ export ELCHI_GSLB_TTL=${ELCHI_GSLB_TTL:-300}
 export ELCHI_GSLB_SYNC_INTERVAL=${ELCHI_GSLB_SYNC_INTERVAL:-1m}
 export ELCHI_GSLB_TIMEOUT=${ELCHI_GSLB_TIMEOUT:-4s}
 export ELCHI_CORS_ALLOWED_ORIGINS=${ELCHI_CORS_ALLOWED_ORIGINS:-*}
+export ELCHI_OUTBOUND_LOOPBACK_PORTS=${ELCHI_OUTBOUND_LOOPBACK_PORTS:-}
+export ELCHI_TRUSTED_PROXIES=${ELCHI_TRUSTED_PROXIES:-auto}
+proxies::check
 export ELCHI_JWT_ACCESS_TOKEN_DURATION=${ELCHI_JWT_ACCESS_TOKEN_DURATION:-1h}
 export ELCHI_JWT_REFRESH_TOKEN_DURATION=${ELCHI_JWT_REFRESH_TOKEN_DURATION:-5h}
 export ELCHI_ENABLE_DEMO=${ELCHI_ENABLE_DEMO:-false}
