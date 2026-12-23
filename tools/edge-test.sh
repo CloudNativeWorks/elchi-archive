@@ -579,20 +579,25 @@ main(){
   ssh::is_local(){ [ "$1" = 10.0.0.1 ]; }
   export ELCHI_NODE_HOSTNAMES=n1,n2 ELCHI_NODE_INDEX=1 ELCHI_NODE_HOST=10.0.0.1
   if [ "$ELCHI_SKIP_ORCHESTRATION" != 1 ]; then
-    sed -n '/^    orchestrate$/q;/settings::save/p' "$0.real" | grep -q settings::save || die "main does not save the settings"
+    # saved with the node list, when every node was reached
+    [ "$(sed -n '/^orchestrate()/,/^}/p' "$0.real" | grep -oE '^  .*(ssh::run "\$host" hostname|settings::save|topology::compute$)' | grep -oE '[a-z:]+( "\$host" hostname)?$' | sort -u | wc -l)" = 3 ] \
+      && [ "$(sed -n '/^orchestrate()/,/^}/p' "$0.real" | grep -oE 'ssh::run "\$host" hostname|settings::save|^  topology::compute$' | tr -d ' ' | cut -c1-9 | paste -sd, -)" = 'ssh::run",settings:,topology:' ] \
+      && ! sed -n '/^main()/,$p' "$0.real" | grep settings::save >/dev/null || echo "install.sh saves the settings before it reached the nodes" >&2
     install -d /etc/elchi; settings::save "$SETTINGS_FILE" || die "not saved"
     csv_split "$ELCHI_NODES" > /etc/elchi/nodes.list
     secrets::generate; topology::compute; tls::setup; backend::render_per_version_configs
     # the last step of orchestrate; is node 2 new?
-    if declare -F backend::enforce_last >/dev/null; then
-      backend::nodes_current(){ [ ! -f /t/oldnode ]; }; backend::ship_config(){ backend::sync_from_secrets; }; backend::enforce_last
-    fi
+    backend::nodes_current(){ [ ! -f /t/oldnode ]; }; backend::ship_config(){ backend::sync_from_secrets; }
+    orchestrate_close_bridge(){ :; }; firewall::settle(){ echo settled > /t/settled; }; verify::print_summary(){ :; }
+    rm -f /t/settled; eval "the_end(){ local -a hosts=(); $(sed -n '/^  orchestrate_close_bridge /,/^}/p' "$0.real")"
+    set +e; ( set -e; the_end ); end_rc=$?; set -e
     collector::_mongo_uri > /t/collector-uri; printf '%s\n' "$@" > /t/argv
     cp "$ELCHI_ETC/$(csv_split "$ELCHI_BACKEND_VARIANTS" | head -1)/config-prod.yaml" /t/config
     ssh::run_sudo(){ shift 3; printf '%s\n' "$@" > /t/remote; }
     _orchestrate_remote_phase 10.0.0.2 2 k 1
   fi
   { for k in $SETTINGS_KEPT; do echo "$k=${!k:-}"; done; echo "sources=$(topology::cluster_field cluster_sources)"; } > /t/state
+  return "${end_rc:-0}"
 }
 main "$@"
 TRY
@@ -646,6 +651,11 @@ check "and its backend configuration, too" /t/config.3 /t/config.4
 rm /etc/elchi/settings.env; N=4r; run --backend-version="$V"
 check "a plain re-run of one" <(grep -vE "$asked" /t/state.3) <(grep -vE "$asked" /t/state.4r)
 check "and its backend configuration as well" /t/config.3 /t/config.4r
+# the release before wrote the login into the collector's address as it was typed
+rm /etc/elchi/settings.env; printf 'MONGO_URI=mongodb://u:100%%Safe?cd&e=f@m1:27018,m2:27018/?authSource=src&replicaSet=rs9&tls=true&readPreference=nearest\n' >> /etc/elchi/collector.env
+N=4u; run --backend-version="$V"
+check "with a login no address can hold as it is" <(grep -vE "$asked" /t/state.3) <(grep -vE "$asked" /t/state.4u)
+yes "the collector's own options are kept, nothing of the login" [ "$(grep ^ELCHI_MONGO_URI= /t/state.4u) $(cat /t/collector-uri)" = 'ELCHI_MONGO_URI=mongodb://m1:27018,m2:27018/?readPreference=nearest mongodb://u:p%20w%231@m1:27018,m2:27018/?authSource=src&replicaSet=rs9&tls=true&authMechanism=SCRAM-SHA-256&readPreference=nearest' ]
 mv /etc/elchi/settings.env /t/kept; mv /etc/systemd/system/elchi-controller.service /etc/elchi/config/grafana/grafana.ini /t/
 stops "what cannot be read back stops the re-run and is named" 'ELCHI_TIMEZONE=   \(install.sh --timezone=\)'
 yes "all of it, and nothing else" [ "$(grep -oE '^  ELCHI_[A-Z_]+=' /t/log | tr -d ' ' | paste -sd, -)" = ELCHI_TIMEZONE=,ELCHI_GRAFANA_ALLOW_PLUGINS= ]
@@ -659,16 +669,17 @@ for what in "cut short" empty; do
   stops "settings that are $what stop the run" 'settings.env is not complete'
 done
 cp /t/kept /etc/elchi/settings.env
-for what in MONGO_DATABASE=other MONGO_MODE=local TLS_ENABLED=false INSTALL_GSLB=1 CLICKHOUSE_URI=clickhouse://other:9000/ev; do
+for what in NODES=10.0.0.1,10.0.0.2,10.0.0.9 MAIN_ADDRESS=other.example.com PORT=9443 MONGO_DATABASE=other MONGO_MODE=local TLS_ENABLED=false INSTALL_GSLB=1 CLICKHOUSE_URI=clickhouse://other:9000/ev; do
   k=ELCHI_${what%%=*}; { sed -E "/^$k=/d; /^# end/d" /t/kept; echo "ELCHI_$what"; echo '# end of the settings'; } > /etc/elchi/settings.env
   [ "$what" != MONGO_MODE=local ] || sed -i -E '/^ELCHI_MONGO_(URI|HOSTS)=/d' /etc/elchi/settings.env
   stops "a change nobody asked for stops the run: $k" "would change what runs now.*|$k="
 done
 cp /t/kept /etc/elchi/settings.env
-touch /t/oldnode; cp /t/config.3 /t/config; bash try.sh --backend-version="$V" --agent-auth=enforce >/t/log 2>&1 && echo "enforce: set with an old node" || true; rm /t/oldnode
-yes "enforce is not set while a node is not new, and the run says so" [ "$(sed -n 's/^ELCHI_AGENT_AUTH=//p' /etc/elchi/secrets.env) $(grep AGENT_AUTH "/etc/elchi/${V%%,*}/config-prod.yaml") $(grep -c 'NOT set to enforce' /t/log)" = 'warn ELCHI_AGENT_AUTH: "warn" 1' ]
+touch /t/oldnode; cp /t/config.3 /t/config; rc=0; bash try.sh --backend-version="$V" --agent-auth=enforce >/t/log 2>&1 || rc=$?; echo "$rc" > /t/oldnode.rc; rm /t/oldnode
+yes "enforce is not set while a node is not new, and the run says so" [ "$(sed -n 's/^ELCHI_AGENT_AUTH=//p' /etc/elchi/secrets.env) $(grep AGENT_AUTH "/etc/elchi/${V%%,*}/config-prod.yaml") $(grep -c 'is NOT set to enforce and stays' /t/log)" = 'warn ELCHI_AGENT_AUTH: "warn" 1' ]
+yes "that run still ends in order: the firewall is settled, and it is complete with a remark (3)" [ "$(cat /t/settled /t/oldnode.rc | paste -sd' ' -)" = "settled 3" ]
 N=5; run --backend-version="$V" --hostnames= --port=443 --gslb --no-demo --agent-auth=enforce
-yes "a change that was asked for is said" [ "$(sed -n '/^CHANGE/,/^[^ C]/p' /t/log | grep -oE '^  [A-Z_]+' | tr -d ' ' | sort | paste -sd, -)" = AGENT_AUTH,INSTALL_GSLB ]
+yes "a change that was asked for is said" [ "$(sed -n '/^CHANGE/,/^[^ C]/p' /t/log | grep -oE '^  [A-Z_]+' | tr -d ' ' | sort | paste -sd, -)" = AGENT_AUTH,INSTALL_GSLB,PORT ]
 yes "a flag of the run wins, an empty one goes back to the default" [ "$(grep -E '^ELCHI_(HOSTNAMES|PORT|INSTALL_GSLB|ENABLE_DEMO|LOG_LEVEL)=' /t/state.5 | sort | paste -sd, -) $(grep AGENT_AUTH /t/config.5)" = 'ELCHI_ENABLE_DEMO=false,ELCHI_HOSTNAMES=,ELCHI_INSTALL_GSLB=1,ELCHI_LOG_LEVEL=debug,ELCHI_PORT=443 ELCHI_AGENT_AUTH: "enforce"' ]
 N=6; run --backend-version="$V" --mongo-uri=mongodb://other:27017
 yes "another database takes nothing of the one before" [ "$(grep -E '^ELCHI_MONGO_(HOSTS|USERNAME|PASSWORD|REPLICASET)=' /t/state.6 | paste -sd, -)" = 'ELCHI_MONGO_HOSTS=other:27017,ELCHI_MONGO_USERNAME=,ELCHI_MONGO_PASSWORD=,ELCHI_MONGO_REPLICASET=' ]
@@ -694,7 +705,7 @@ BODY
 )
 IN
 ) || out+=$'\n'"stopped"
-  same "keep, standalone" "$out" 40
+  same "keep, standalone" "$out" 46
 }
 keep_swarm(){
   local out
@@ -751,7 +762,9 @@ check "an upgrade" /t/state.2 /t/state; check "and its backend configuration" /t
 cp /etc/elchi/secrets/settings.env /t/kept; rm /etc/elchi/secrets/settings.env
 stops "without kept settings, what cannot be read back is asked for" 'ELCHI_NODES=   \(install.sh --nodes=\)'
 yes "that alone" [ "$(grep -oE '^  ELCHI_[A-Z_]+=' /t/log | tr -d ' ' | paste -sd, -)" = ELCHI_NODES= ]
+printf 'MONGO_URI=mongodb://u:100%%Safe?c&e=f@m1:27018/?authSource=mydb&x=1\n' > /etc/elchi/config/collector.env
 N=2r; run --backend-version="$1" --nodes=h1,h2
+yes "of the collector's address its own options" grep -qx 'ELCHI_MONGO_URI=mongodb://m1:27018/?x=1' /t/state.2r
 asked='^ELCHI_(TLS_SAN|NO_SSH|SSH_USER|SSH_PORT|SSH_KEY|MONGO_URI|GSLB_ZONE|GSLB_PUBLISH|GSLB_FORWARDERS|GSLB_REGIONS|CLICKHOUSE_URI|CLICKHOUSE_MODE)=' # not part of what runs (no GSLB, no collector)
 check "the rest is read from the stack" <(grep -vE "$asked" /t/state.2) <(grep -vE "$asked" /t/state.2r)
 check "its backend configuration is as it was" /t/config.2 /t/config.2r
@@ -786,7 +799,7 @@ BODY
 )
 IN
 ) || out+=$'\n'"stopped"
-  same "keep, swarm" "$out" 30
+  same "keep, swarm" "$out" 31
 }
 # What happens to the files themselves: a full disk, a rotation that fails, what
 # a node says of itself. The installers' own functions, with stubs around them.
@@ -959,6 +972,9 @@ keep_helm(){
     "$(chart | awk '/^---/{a=""} /^    app: elchi-/ && !a {a=$2} $1 == "terminationGracePeriodSeconds:" {print a, $2}' | sort -r | uniq | awk '{print}' | sort -t' ' -k1,1 | awk '{l[$1]=$0} END {print l["elchi-controller"] "," l["elchi-control-plane"] "," l["elchi-registry"]}')"
   is "keep, helm: the collector's database is the backend's" 'mongodb://u:$(MONGODB_PASSWORD)@a:27018,b:27018/?authSource=log&replicaSet=rs&tls=true&authMechanism=SCRAM-SHA-256' \
     "$(chart --set 'global.installMongo=false,global.installClickhouse=true,global.installCollector=true,global.mongodb.hosts=a\,b:27018,global.mongodb.username=u,global.mongodb.password=longenough,global.mongodb.replicaset=rs,global.mongodb.authSource=log,global.mongodb.authMechanism=SCRAM-SHA-256' --set-string global.mongodb.tlsEnabled=true,global.mongodb.port=27018 | grep -A1 'name: MONGO_URI' | sed -n 's/.*value: "\(.*\)"/\1/p')"
+  got=$(chart --set 'global.installMongo=false,global.installClickhouse=true,global.installCollector=true,global.mongodb.hosts=c.example.com,global.mongodb.password=longenough,global.mongodb.scheme=mongodb+srv')
+  is "keep, helm: TLS nobody set is on for an SRV address, for the backend as for the collector" 'MONGODB_TLS_ENABLED: "true" 0' \
+    "$(grep -oE 'MONGODB_TLS_ENABLED: "[a-z]*"' <<<"$got") $(grep -E 'mongodb\+srv://' <<<"$got" | grep -c 'tls=false' || true)"
   is "keep, helm: an unknown mode is refused" refused "$(chart --set global.auth.agents=off >/dev/null 2>&1 && echo taken || echo refused)"
   for got in global.auth.services=warn global.auth.agents=warn global.auth.proxies=warn global.jwt.previousSecret=x; do
     is "keep, helm: $got restarts every backend" "3 changed" "$( (diff <(chart | grep checksum/config) <(chart --set "$got" | grep checksum/config) || true) | awk '/^>/{n++} END {print n+0, "changed"}')"

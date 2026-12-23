@@ -455,7 +455,8 @@ install_rc=0
 complete_file=$(mktemp)
 ELCHI_COMPLETE_FILE=$complete_file "${cmd[@]}" || install_rc=$?
 complete=$(cat "$complete_file"); rm -f "$complete_file"
-# 3 with the file written: complete, but a firewall rule was refused. The gate
+# 3 with the file written: complete, but a firewall rule was refused or a mode
+# is not set to enforce. The gate
 # and the summary below still have to run; this script ends with the same code.
 if [ "$install_rc" != 0 ] && [ "$install_rc/$complete" != 3/complete ]; then
   die "install.sh re-run failed — investigate above output, no pruning attempted"

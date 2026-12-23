@@ -58,6 +58,22 @@ settings::take() {
   if [ -n "$v" ]; then SETTINGS_NOW[$1]=${v#=}; else SETTINGS_UNREAD+=" $1"; return 1; fi
 }
 
+# settings::mongo_options <file> — for installed::read, after the parts of the
+# database: from the collector's address in <file>, only the options that have
+# no part of their own. Installers before this one wrote the login into it as it
+# was typed, so nothing before the last ? can be taken apart.
+settings::mongo_options() {
+  local v opt list='' IFS='&'
+  [ -r "$1" ] || return 0
+  v=$(sed -n 's/^MONGO_URI=//p' "$1" | sed -n 1p)
+  case "$v" in *\?*) v=${v##*\?} ;; *) v='' ;; esac
+  for opt in $v; do
+    [[ "$opt" =~ ^[A-Za-z]+=[A-Za-z0-9._:,%-]+$ ]] || continue
+    case "${opt,,}" in replicaset=*|authsource=*|authmechanism=*|tls=*|ssl=*) ;; *) list+="${list:+&}${opt}" ;; esac
+  done
+  [ -z "$list" ] || settings::now ELCHI_MONGO_URI "${SETTINGS_NOW[ELCHI_MONGO_SCHEME]:-mongodb}://${SETTINGS_NOW[ELCHI_MONGO_HOSTS]:-}/?${list}"
+}
+
 # settings::load <file> — after the flags, before the defaults.
 settings::load() {
   local file=$1 line key last='' left='' new=0
@@ -233,7 +249,7 @@ settings::unyq() { local v=${1//\\\"/\"}; printf '%s' "${v//\\\\/\\}"; }
 # settings::changes — after the defaults: what this run makes different from
 # what runs now. Said aloud when this run asked for it; when it did not (the
 # record is another's, the last run did not finish), the run stops.
-SETTINGS_WATCHED="ELCHI_MONGO_MODE ELCHI_MONGO_HOSTS ELCHI_MONGO_SCHEME ELCHI_MONGO_DATABASE ELCHI_MONGO_TLS_ENABLED
+SETTINGS_WATCHED="ELCHI_NODES ELCHI_MAIN_ADDRESS ELCHI_PORT ELCHI_MONGO_MODE ELCHI_MONGO_HOSTS ELCHI_MONGO_SCHEME ELCHI_MONGO_DATABASE ELCHI_MONGO_TLS_ENABLED
   ELCHI_MONGO_AUTH_SOURCE ELCHI_MONGO_USERNAME ELCHI_TLS_ENABLED ELCHI_INSTALL_GSLB ELCHI_GSLB_ZONE
   ELCHI_INSTALL_COLLECTOR ELCHI_CLICKHOUSE_MODE ELCHI_CLICKHOUSE_URI ELCHI_CLICKHOUSE_DATABASE ELCHI_VM_MODE ELCHI_VM_ENDPOINT
   ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH"
@@ -245,6 +261,7 @@ settings::changes() {
   for key in $SETTINGS_WATCHED; do
     [ -n "${SETTINGS_NOW[$key]+x}" ] || continue
     now=${SETTINGS_NOW[$key]}; new=${!key:-}
+    [ "$key" != ELCHI_NODES ] || new=${new// /}
     case "$key" in
       ELCHI_*_AUTH) new=${new:-$now} ;; # not given: as it is (lib/secrets.sh)
       ELCHI_GSLB_ZONE) [ "${ELCHI_INSTALL_GSLB:-1}" = 1 ] || continue ;;

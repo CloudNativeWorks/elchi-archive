@@ -52,8 +52,7 @@ installed::read() {
     *)
       settings::now ELCHI_MONGO_MODE external
       for key in USERNAME PASSWORD SCHEME PORT TLS_ENABLED AUTH_SOURCE AUTH_MECHANISM; do _conf "ELCHI_MONGO_${key}" "MONGODB_${key}"; done
-      # Its options without a part of their own; no collector, no need of them.
-      settings::take ELCHI_MONGO_URI "${CONFIG_DIR}/collector.env" '^MONGO_URI=(.*)' || SETTINGS_UNREAD=${SETTINGS_UNREAD/ ELCHI_MONGO_URI/} ;;
+      settings::mongo_options "${CONFIG_DIR}/collector.env" ;;
   esac
 
   if v=$(grep -E '^CLICKHOUSE_URI:' "$conf"); then

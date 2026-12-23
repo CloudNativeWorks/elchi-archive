@@ -28,8 +28,7 @@ installed::read() {
     for key in HOSTS USERNAME PASSWORD SCHEME PORT REPLICASET TLS_ENABLED AUTH_SOURCE AUTH_MECHANISM; do
       _conf "ELCHI_MONGO_${key}" "MONGODB_${key}"
     done
-    # Its options without a part of their own; no collector, no need of them.
-    settings::take ELCHI_MONGO_URI "${etc}/collector.env" '^MONGO_URI=(.*)' || SETTINGS_UNREAD=${SETTINGS_UNREAD/ ELCHI_MONGO_URI/}
+    settings::mongo_options "${etc}/collector.env"
   else
     # Only a node that is added gets the version from here; the others keep theirs.
     v=$(mongod --version 2>/dev/null | sed -nE 's/^db version v([0-9]+\.[0-9]+).*/\1/p' || true)

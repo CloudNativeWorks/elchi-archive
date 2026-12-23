@@ -582,14 +582,20 @@ backend::enforce_ask() {
   confirm "Is that so?" || die "aborted; the installation is as it was"
 }
 
+# backend::enforce_ready — may what is left for the end be set to enforce now?
+backend::enforce_ready() {
+  [ -n "${ELCHI_ENFORCE_LATER:-}" ] || return 0
+  backend::nodes_current && return 0
+  log::err "the installation is complete, but ${ELCHI_ENFORCE_LATER} is NOT set to enforce and stays as it was: not every node runs this version (named above). Give the flag again when they do"
+  return 1
+}
+
 # backend::enforce_last — the last step of a run: a node of the version before
 # would be refused by the first new one, so the mode waits for all of them.
 backend::enforce_last() {
   [ -n "${ELCHI_ENFORCE_LATER:-}" ] || return 0
   local var
   log::step "Setting enforce: ${ELCHI_ENFORCE_LATER}"
-  backend::nodes_current \
-    || die "the installation is complete, but ${ELCHI_ENFORCE_LATER} is NOT set to enforce and stays as it was: not every node runs this version (named above). Give the flag again when they do"
   for var in $ELCHI_ENFORCE_LATER; do secrets::set "$var" enforce; done
   backend::ship_config
   log::ok "${ELCHI_ENFORCE_LATER}=enforce on every node"

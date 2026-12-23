@@ -1486,8 +1486,11 @@ orchestrate() {
 
   # Cluster-wide artifacts. Order matters: topology must be written
   # before secrets/tls (tls SAN list reads /etc/elchi/nodes.list);
+  # the settings with it, once every node was reached: a run that stops before
+  # leaves neither, and the next one without flags does not go on with it;
   # secrets must exist before bundle::build (bundle ships secrets.env);
   # tls before bundle (bundle ships server.{crt,key,ca.crt}).
+  if [ "${ELCHI_DRY_RUN:-0}" != 1 ]; then settings::save "$SETTINGS_FILE" || die "the settings could not be written to ${SETTINGS_FILE}"; fi
   topology::compute
   secrets::generate
   tls::setup
@@ -1670,18 +1673,22 @@ EOF
   fi
 
   orchestrate_close_bridge "${hosts[@]}"
-  backend::enforce_last
-  local fw_rc=0
+  local fw_rc=0 auth_rc=0
+  if backend::enforce_ready; then backend::enforce_last; else auth_rc=1; fi
   firewall::settle "${hosts[@]}" || fw_rc=1
 
   verify::print_summary
-  # Everything runs, but somebody may not reach a node: not a success. Any
+  # Everything runs, but somebody may not reach a node, or a mode is not the one
+  # that was asked for: not a success. Any
   # command that ends with 3 ends this script with 3, so the file is what
   # tells upgrade.sh that the installation itself is complete.
-  [ "$fw_rc" = 0 ] || {
+  [ "$fw_rc$auth_rc" = 00 ] || {
     [ -z "${ELCHI_COMPLETE_FILE:-}" ] || echo complete > "$ELCHI_COMPLETE_FILE"
-    log::err "not every firewall rule is in place (named above)"
-    log::err "  correct it, then run: sudo bash /opt/elchi-installer/upgrade.sh"
+    [ "$auth_rc" = 0 ] || log::err "${ELCHI_ENFORCE_LATER} is NOT set to enforce (the nodes are named above)"
+    [ "$fw_rc" = 0 ] || {
+      log::err "not every firewall rule is in place (named above)"
+      log::err "  correct it, then run: sudo bash /opt/elchi-installer/upgrade.sh"
+    }
     exit 3
   }
 }
@@ -1934,8 +1941,6 @@ main() {
     # /etc/elchi on a virgin box).
     if [ "${ELCHI_DRY_RUN:-0}" != "1" ]; then
       invocation::record "install.sh" ${_ELCHI_INVOCATION_ARGV[@]+"${_ELCHI_INVOCATION_ARGV[@]}"}
-      install -d -m 0755 -o root -g root /etc/elchi
-      settings::save "$SETTINGS_FILE" || die "the settings could not be written to ${SETTINGS_FILE}"
     fi
     orchestrate
   fi
