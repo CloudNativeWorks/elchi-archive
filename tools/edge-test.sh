@@ -674,6 +674,7 @@ N=6; run --backend-version="$V" --mongo-uri=mongodb://other:27017
 yes "another database takes nothing of the one before" [ "$(grep -E '^ELCHI_MONGO_(HOSTS|USERNAME|PASSWORD|REPLICASET)=' /t/state.6 | paste -sd, -)" = 'ELCHI_MONGO_HOSTS=other:27017,ELCHI_MONGO_USERNAME=,ELCHI_MONGO_PASSWORD=,ELCHI_MONGO_REPLICASET=' ]
 mongo(){ grep -E '^MONGODB_(HOSTS|USERNAME|PASSWORD|DATABASE|SCHEME|REPLICASET|TLS_ENABLED|AUTH_SOURCE)=' <(sed 's/: "/=/; s/"$//' "/t/config.$N") | cut -c9- | paste -sd' ' -; }
 yes "nor its database, TLS and login database" [ "$(mongo)" = 'HOSTS=other:27017 USERNAME= PASSWORD= DATABASE=elchi SCHEME=mongodb REPLICASET= TLS_ENABLED=false AUTH_SOURCE=admin' ]
+yes "and the collector logs in nowhere either" [ "$(cat /t/collector-uri)" = 'mongodb://other:27017/?authSource=admin' ]
 N=7; run --backend-version="$V" '--mongo-uri=mongodb://us%40er:p%25w%3A1@a:27018,b/thedb?tls=true&replicaSet=rs1&authSource=log&readPreference=nearest'
 yes "the address counts with everything it names" [ "$(mongo)" = 'HOSTS=a:27018,b USERNAME=us@er PASSWORD=p%w:1 DATABASE=thedb SCHEME=mongodb REPLICASET=rs1 TLS_ENABLED=true AUTH_SOURCE=log' ]
 yes "and the collector is given the same" [ "$(cat /t/collector-uri)" = 'mongodb://us%40er:p%25w%3A1@a:27018,b:27017/?authSource=log&replicaSet=rs1&tls=true&readPreference=nearest' ]
@@ -693,7 +694,7 @@ BODY
 )
 IN
 ) || out+=$'\n'"stopped"
-  same "keep, standalone" "$out" 39
+  same "keep, standalone" "$out" 40
 }
 keep_swarm(){
   local out
