@@ -28,6 +28,11 @@ anything missing — Docker Engine (via the official `get.docker.com`) plus
 `curl`/`tar`/`gzip`/`openssl` — then runs the installer. (Running `install.sh`
 directly from a checkout assumes Docker + openssl are already present.)
 
+**Every node's clock must be synchronized (NTP).** The controllers sign the
+calls they pass to each other with the time: with `--service-auth=enforce` one
+whose clock differs by more than a call's lifetime is refused, and beyond 10
+minutes in every mode.
+
 This initializes Swarm (if needed), mints secrets, generates a self-signed
 cert, renders every config, and `docker stack deploy`s the `elchi` stack.
 When it finishes it prints the UI / Grafana URLs and the Grafana password.
@@ -53,12 +58,19 @@ on every node, or push the images to a local `registry:2`.)
 
 ## Common flags
 
-`--main-address=` (required) · `--port=` (443) · `--ui-port=` (8080) ·
+A re-run and an upgrade keep every setting they do not repeat
+(`/etc/elchi/secrets/settings.env`, root only); a flag given empty goes back to
+the default. Versions are not kept: without a version flag the installer's own
+(`versions.env`) are installed.
+
+`--main-address=` (required the first time) · `--port=` (443) · `--ui-port=` (8080) ·
 `--backend-version=<csv>` · `--ui-version=` · `--coredns-version=` ·
 `--collector-version=` · `--image-repo=` · `--tls=self-signed|provided`
 (`--cert= --key=`) · `--no-gslb` / `--gslb-zone=` / `--gslb-publish` ·
 `--no-collector` · `--mongo=local|external` (`--mongo-uri=`) · `--clickhouse=…` ·
 `--vm=…` · `--grafana-user= --grafana-password=` · `--enable-demo` ·
+`--service-auth=` / `--agent-auth=` / `--proxy-auth=observe|warn|enforce` ·
+`--rotate-jwt`, then `--rotate-jwt-finish` ·
 `--no-tune-host` · `--offline=<tar>` · `--stack-name=` ·
 `--placement-m1="<expr>"` · `--state-dir=` · `--etc-dir=` · `--dry-run`.
 Multi-node: `--nodes=<csv>` · `--ssh-user= --ssh-key= --ssh-password=` ·
@@ -132,10 +144,11 @@ grafana,ui}.sh`, but with these deliberate Docker divergences:
   controller checks the token on every request.
 - **Service discovery** is Swarm DNS, not `/etc/hosts`. Envoy clusters are
   `STRICT_DNS` over `tasks.<service>`; the getaddrinfo resolver block is dropped.
-- **Backend identity** (`CONTROLLER_ID` / `CONTROL_PLANE_ID`) is pinned in
-  `config-prod.yaml` to the DNS-safe Swarm service names, so the
-  `x-target-cluster` header the registry emits matches the generated Envoy
-  cluster names deterministically (no hostname guessing).
+- **Backend identity** (`CONTROLLER_ID` / `CONTROL_PLANE_ID`) follows the
+  container's hostname `node<i>`, one controller per node: `node<i>-controller`,
+  the name the registry emits in `x-target-cluster` and the generated Envoy
+  config routes by. Do not set `CONTROLLER_ID` in `config-prod.yaml`: the
+  controllers of all nodes read that file and would register as one.
 - **Service-to-service calls** (`/bridge.*`: registry client and controller →
   control-plane) use the Envoy **internal plaintext** listener
   (`elchi-envoy:8080`) instead of the public TLS listener. This keeps traffic
@@ -210,7 +223,7 @@ publish in that window can fail and has to be repeated), and connections
 through Envoy (xDS, agents, UI) drop and reconnect.
 
 ```bash
-deploy/docker/upgrade.sh   --main-address=… --ui-version=v1.9.4   # rolling update
+deploy/docker/upgrade.sh   --ui-version=v1.9.4   # rolling update; the settings stay
 deploy/docker/uninstall.sh                  # remove stack, keep data volumes
 deploy/docker/uninstall.sh --purge          # also drop volumes, configs, secrets, state
 ```

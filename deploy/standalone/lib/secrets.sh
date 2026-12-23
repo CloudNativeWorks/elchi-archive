@@ -122,11 +122,26 @@ EOF
   # secrets.env without them — append (never rotate) the missing keys so
   # an upgrade onto the collector feature works without a secret reset.
   secrets::ensure_collector_secrets
+  secrets::auth_modes
 
   secrets::generate_mongo_keyfile
   secrets::write_mongo_root_env
 
   log::ok "secrets ready at ${out}"
+}
+
+# secrets::auth_modes — keep the --service-auth/--agent-auth/--proxy-auth of
+# this run. Not given: as they are (observe when never given). They are here
+# because this file is what every node gets and every render reads.
+secrets::auth_modes() {
+  local var
+  for var in ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH; do
+    case "${!var:-}" in
+      '') ;;
+      observe|warn|enforce) [ "$(secrets::value "$var" || true)" = "${!var}" ] || secrets::set "$var" "${!var}" ;;
+      *) die "${var} is '${!var}': use observe, warn or enforce" ;;
+    esac
+  done
 }
 
 # secrets::ensure_collector_secrets — append the ClickHouse + collector

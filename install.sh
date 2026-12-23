@@ -6,13 +6,18 @@
 # Description: Automated installation script for Elchi proxy management platform
 #              on Ubuntu 24.04 with kind (Kubernetes in Docker)
 #
-# Usage: ./install.sh <mainAddress> <port>
-# Example: ./install.sh elchi.example.com 8080
+# Usage: ./install.sh <mainAddress> <port> [--recreate] [helm flags...]
+# Example: ./install.sh elchi.example.com 30080
+#          ./install.sh elchi.example.com 30080 --set global.auth.agents=enforce
+#
+# A second run upgrades the installation and keeps its data and every value set
+# before. --recreate deletes the cluster with everything in it first.
 #
 # Requirements:
 #   - Ubuntu 24.04 (minimal installation)
 #   - Root or sudo privileges
 #   - Internet connectivity
+#   - A synchronized clock (NTP): signed calls and tokens carry the time
 #
 # Author: Elchi Team
 # License: MIT
@@ -206,25 +211,37 @@ check_prerequisites() {
 
     log_success "Sufficient disk space available"
 
+    if command -v timedatectl &>/dev/null && timedatectl show 2>/dev/null | grep -q '^NTPSynchronized=no'; then
+        log_warning "The clock is not synchronized (NTP): signed calls and tokens carry the time. Enable it: sudo timedatectl set-ntp true"
+    fi
+
     log_success "Prerequisites check completed"
 }
 
 # Parse and validate arguments
 parse_arguments() {
-    if [ $# -ne 2 ]; then
+    if [ $# -lt 2 ] || [[ "$1$2" == -* ]]; then
         cat << EOF
-${COLOR_RED}Error: Invalid number of arguments${COLOR_RESET}
+${COLOR_RED}Error: Invalid arguments${COLOR_RESET}
 
-Usage: $0 <mainAddress> <port>
+Usage: $0 <mainAddress> <port> [--recreate] [helm flags...]
 
 Arguments:
   mainAddress    The main address/domain for Elchi (e.g., elchi.example.com or 192.168.1.100)
   port           NodePort to expose Elchi on — must be 30000-32767 (e.g., 30080)
+  --recreate     Delete an existing cluster, with ALL its data, and start anew.
+                 Without it a second run upgrades and keeps every value.
+  helm flags     Passed to helm as they are, kept for the runs after:
+                   --set global.auth.services=observe|warn|enforce   (also
+                         global.auth.agents, global.auth.proxies)
+                   --set global.jwt.secret=NEW,global.jwt.previousSecret=OLD
+                         (a rotation; the steps are in the chart's values.yaml)
 
 Examples:
   $0 elchi.example.com 30080
   $0 192.168.1.100 30080
   $0 elchi-test.hepsi.io 31443
+  $0 elchi.example.com 30080 --set global.auth.agents=enforce
 
 EOF
         exit 1
@@ -232,6 +249,12 @@ EOF
 
     MAIN_ADDRESS="$1"
     PORT="$2"
+    shift 2
+    RECREATE=0; HELM_FLAGS=()
+    local arg
+    for arg in "$@"; do
+        if [ "$arg" = "--recreate" ]; then RECREATE=1; else HELM_FLAGS+=("$arg"); fi
+    done
     # The gateway's TLS listener gets one of the two extra ports kind maps to
     # the host (30001/30002), so https://<mainAddress>:<port> works too.
     if [ "$PORT" = "30001" ]; then HTTPS_PORT=30002; else HTTPS_PORT=30001; fi
@@ -489,8 +512,15 @@ create_kind_cluster() {
 
     # Check if cluster already exists
     if kind get clusters 2>/dev/null | grep -q "^${CLUSTER_NAME}$"; then
-        log_warning "Cluster '$CLUSTER_NAME' already exists"
-        log_info "Deleting existing cluster to ensure clean installation..."
+        if [ "$RECREATE" != 1 ]; then
+            # kind publishes a cluster's ports when it is made, never after.
+            docker port "${CLUSTER_NAME}-control-plane" "${PORT}/tcp" 2>/dev/null | grep -q . || \
+                error_exit "The existing cluster does not publish port $PORT. Run again with the port it was made with, or with --recreate, which deletes it and ALL its data."
+            kind export kubeconfig --name "$CLUSTER_NAME" || error_exit "Failed to reach the existing cluster"
+            log_success "Cluster '$CLUSTER_NAME' exists: it is upgraded, its data and settings stay (--recreate deletes it)"
+            return 0
+        fi
+        log_warning "--recreate: deleting cluster '$CLUSTER_NAME' with all its data..."
         kind delete cluster --name "$CLUSTER_NAME" 2>/dev/null || true
 
         # Clean up any leftover containers
@@ -595,16 +625,28 @@ install_elchi_stack() {
     log_info "  Port: $PORT"
     echo
 
-    log_info "Installing Elchi stack..."
+    # The values given before stay, those of a newer chart come in. An older
+    # helm (before 3.14) only knows the first half; the chart reads a value it
+    # misses as its default.
+    local keep=()
+    if helm status "$HELM_CHART_NAME" --namespace "$CLUSTER_NAMESPACE" &>/dev/null; then
+        log_info "Upgrading Elchi stack..."
+        keep=(--reuse-values)
+        if helm upgrade --help | grep -q -- '--reset-then-reuse-values'; then keep=(--reset-then-reuse-values); fi
+    else
+        log_info "Installing Elchi stack..."
+    fi
 
-    helm install "$HELM_CHART_NAME" "${HELM_REPO_NAME}/${HELM_CHART_NAME}" \
+    helm upgrade --install "$HELM_CHART_NAME" "${HELM_REPO_NAME}/${HELM_CHART_NAME}" \
+        ${keep[@]+"${keep[@]}"} \
         --namespace "$CLUSTER_NAMESPACE" \
         --create-namespace \
         --set-string global.mainAddress="$MAIN_ADDRESS" \
         --set-string global.port="$PORT" \
         --set global.envoy.service.httpNodePort="$PORT" \
         --set global.envoy.service.httpsNodePort="$HTTPS_PORT" \
-        --set-string global.storageClass="standard" || error_exit "Failed to install Elchi stack"
+        --set-string global.storageClass="standard" \
+        ${HELM_FLAGS[@]+"${HELM_FLAGS[@]}"} || error_exit "Failed to install Elchi stack"
 
     log_success "Elchi stack installation initiated"
     log_info "Helm chart deployed. Pods are starting in the background..."

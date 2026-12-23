@@ -113,6 +113,25 @@ to `upgrade.sh` (see [Upgrade](#upgrade)).
 
 systemd >= 244 is required (every distro on the matrix ships ≥249).
 
+**Every node's clock must be synchronized** (chrony, systemd-timesyncd or ntpd).
+The controllers sign the calls they pass to each other with the time: under
+`auth-mode services enforce` one whose clock differs by more than a call's
+lifetime is refused, and beyond 10 minutes in every mode. MongoDB's replica set
+needs it as well. The preflight warns; `ELCHI_REQUIRE_TIMESYNC=1` makes it stop.
+
+**Every node needs a hostname of its own**: a controller's identity
+(`CONTROLLER_ID`) is `<hostname>-controller`. The installer refuses two alike.
+
+### What a re-run and an upgrade keep
+
+`install.sh` writes its settings to `/etc/elchi/settings.env` (root only: an
+external database's address is among them). A re-run, `upgrade.sh` and
+`elchi-stack add-node` take from there what they are not told; a flag given
+empty (`--hostnames=`) goes back to the default. Who may talk to the backend
+(`--service-auth=`, `--agent-auth=`, `--proxy-auth=`, `elchi-stack auth-mode`)
+and a JWT rotation under way are in `secrets.env` and stay too. Versions are the
+one thing a plain `install.sh` moves: use `upgrade.sh`.
+
 ---
 
 ## Default component versions

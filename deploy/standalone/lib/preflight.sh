@@ -265,7 +265,7 @@ preflight::check_time_sync() {
 
   if [ "$synced" = "0" ]; then
     log::warn "no active time-sync daemon detected (chronyd / systemd-timesyncd / ntpd)"
-    log::warn "Mongo replica set requires synchronized clocks across members."
+    log::warn "Mongo's replica set and the controllers' signed calls to each other need synchronized clocks (NTP) on every node."
     log::warn "Continuing — set ELCHI_REQUIRE_TIMESYNC=1 to make this a hard error."
     if [ "${ELCHI_REQUIRE_TIMESYNC:-0}" = "1" ]; then
       die "time sync required but not active"

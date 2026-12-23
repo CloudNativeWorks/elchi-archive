@@ -56,6 +56,31 @@ else
   exit 1
 fi
 
+# ----- settings of the last run ------------------------------------------
+# Read before the defaults, so that a re-run which does not repeat a flag keeps
+# what the installation has. A remote node (--bundle) is told everything by M1.
+SETTINGS_KEPT="ELCHI_NODES ELCHI_MAIN_ADDRESS ELCHI_PORT ELCHI_HOSTNAMES ELCHI_TLS_ENABLED ELCHI_TIMEZONE
+  ELCHI_MONGO_MODE ELCHI_MONGO_VERSION ELCHI_MONGO_HOSTS ELCHI_MONGO_USERNAME ELCHI_MONGO_PASSWORD
+  ELCHI_MONGO_DATABASE ELCHI_MONGO_SCHEME ELCHI_MONGO_PORT ELCHI_MONGO_REPLICASET ELCHI_MONGO_TLS_ENABLED
+  ELCHI_MONGO_AUTH_SOURCE ELCHI_MONGO_AUTH_MECHANISM ELCHI_MONGO_TIMEOUT_MS ELCHI_MONGO_DATA_DIR
+  ELCHI_VM_MODE ELCHI_VM_ENDPOINT ELCHI_VM_DATA_DIR ELCHI_VM_RETENTION
+  ELCHI_INSTALL_COLLECTOR ELCHI_COLLECTOR_RETENTION_DAYS ELCHI_CLICKHOUSE_MODE ELCHI_CLICKHOUSE_URI
+  ELCHI_CLICKHOUSE_VERSION ELCHI_CLICKHOUSE_DATABASE ELCHI_CLICKHOUSE_USERNAME ELCHI_CLICKHOUSE_TABLE
+  ELCHI_GRAFANA_ALLOW_PLUGINS
+  ELCHI_INSTALL_GSLB ELCHI_GSLB_ZONE ELCHI_GSLB_ADMIN_EMAIL ELCHI_GSLB_NAMESERVERS ELCHI_GSLB_REGIONS
+  ELCHI_GSLB_TLS_SKIP_VERIFY ELCHI_GSLB_TTL ELCHI_GSLB_SYNC_INTERVAL ELCHI_GSLB_TIMEOUT
+  ELCHI_GSLB_STATIC_RECORDS ELCHI_GSLB_FORWARDERS
+  ELCHI_CORS_ALLOWED_ORIGINS ELCHI_JWT_ACCESS_TOKEN_DURATION ELCHI_JWT_REFRESH_TOKEN_DURATION
+  ELCHI_ENABLE_DEMO ELCHI_LOG_LEVEL ELCHI_LOG_FORMAT ELCHI_LOG_REPORT_CALLER"
+SETTINGS_KEPT=$(printf '%s ' $SETTINGS_KEPT) # one line: settings.sh looks a name up between spaces
+SETTINGS_FILE=${ELCHI_SETTINGS_FILE:-/etc/elchi/settings.env}
+# shellcheck source=lib/settings.sh
+. "${SCRIPT_DIR}/lib/settings.sh"
+case " $* " in
+  *" --bundle="*|*" --skip-orchestration "*) ;;
+  *) settings::load "$SETTINGS_FILE" "$@" ;;
+esac
+
 # ----- defaults ----------------------------------------------------------
 ELCHI_NODES=${ELCHI_NODES:-}
 # Track whether the operator explicitly chose an SSH user (via env var or
@@ -360,7 +385,19 @@ GSLB (CoreDNS — default ON)
   --gslb-admin-email=<email>          SOA RNAME (default: hostmaster@<zone>)
   --gslb-nameservers=ns1:ip,ns2:ip    NS records + glue
   --gslb-regions=<csv>                Corefile regions directive
-  --gslb-tls-skip-verify              optional
+  --gslb-tls-skip-verify              optional (--gslb-tls-verify: back)
+
+Who may talk to the backend (kept until given again; later: elchi-stack auth-mode)
+  --service-auth=observe|warn|enforce the controllers, control planes and the
+                                       registry among themselves
+  --agent-auth=observe|warn|enforce   the edge agents
+  --proxy-auth=observe|warn|enforce   the proxies' streams
+                                       observe (default) only counts who does
+                                       not identify itself; the UI shows them
+
+A re-run keeps every setting it does not repeat (/etc/elchi/settings.env, root
+only); a flag given empty (--hostnames=) goes back to the default. Versions are
+not kept: use upgrade.sh.
 
 Op-mode
   --non-interactive                   never prompt
@@ -543,6 +580,7 @@ parse_args() {
       --gslb-nameservers=*)                   ELCHI_GSLB_NAMESERVERS=${1#*=} ;;
       --gslb-regions=*)                       ELCHI_GSLB_REGIONS=${1#*=} ;;
       --gslb-tls-skip-verify)                 ELCHI_GSLB_TLS_SKIP_VERIFY=1 ;;
+      --gslb-tls-verify)                      ELCHI_GSLB_TLS_SKIP_VERIFY=0 ;;
       --gslb-ttl=*)                           ELCHI_GSLB_TTL=${1#*=} ;;
       --gslb-sync-interval=*)                 ELCHI_GSLB_SYNC_INTERVAL=${1#*=} ;;
       --gslb-timeout=*)                       ELCHI_GSLB_TIMEOUT=${1#*=} ;;
@@ -554,12 +592,16 @@ parse_args() {
       --jwt-access-duration=*)                ELCHI_JWT_ACCESS_TOKEN_DURATION=${1#*=} ;;
       --jwt-refresh-duration=*)               ELCHI_JWT_REFRESH_TOKEN_DURATION=${1#*=} ;;
       --enable-demo)                          ELCHI_ENABLE_DEMO=true ;;
+      --no-demo)                              ELCHI_ENABLE_DEMO=false ;;
       --log-level=*)                          ELCHI_LOG_LEVEL=${1#*=} ;;
       --log-format=*)                         ELCHI_LOG_FORMAT=${1#*=} ;;
       --force-redownload)                     ELCHI_FORCE_REDOWNLOAD=1 ;;
       --non-interactive)                      ELCHI_NON_INTERACTIVE=1 ;;
       --no-firewall)                          ELCHI_NO_FIREWALL=1 ;;
       --firewall)                             ELCHI_NO_FIREWALL=0 ;;
+      --service-auth=*)                       ELCHI_SERVICE_AUTH=${1#*=} ;;
+      --agent-auth=*)                         ELCHI_AGENT_AUTH=${1#*=} ;;
+      --proxy-auth=*)                         ELCHI_XDS_AUTH=${1#*=} ;;
       --no-direct-agents)                     ELCHI_NO_DIRECT_AGENTS=1 ;;
       --cluster-sources=*)                    ELCHI_CLUSTER_SOURCES=${1#*=} ;;
       --upgrade-os)                           ELCHI_UPGRADE_OS=1 ;;
@@ -649,6 +691,7 @@ parse_args() {
   export ELCHI_GSLB_TTL ELCHI_GSLB_SYNC_INTERVAL ELCHI_GSLB_TIMEOUT
   export ELCHI_GSLB_STATIC_RECORDS ELCHI_GSLB_SECRET ELCHI_GSLB_FORWARDERS
   export ELCHI_CLUSTER_SOURCES ELCHI_NO_DIRECT_AGENTS
+  export ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH
   export ELCHI_NON_INTERACTIVE ELCHI_NO_FIREWALL ELCHI_UPGRADE_OS ELCHI_UPGRADE_MODE ELCHI_DRY_RUN
   export ELCHI_NODE_INDEX ELCHI_NODE_HOST
   export ELCHI_SKIP_ORCHESTRATION
@@ -1838,7 +1881,7 @@ _orchestrate_remote_phase() {
     --log-format="$ELCHI_LOG_FORMAT" \
     $( [ "$ELCHI_ENABLE_DEMO" = "true" ] && echo --enable-demo ) \
     ${ELCHI_GRAFANA_USER:+--grafana-user="$ELCHI_GRAFANA_USER"} \
-    $( [ "$ELCHI_INSTALL_GSLB" = "1" ] && echo --gslb ) \
+    "$( [ "$ELCHI_INSTALL_GSLB" = "1" ] && echo --gslb || echo --no-gslb )" \
     ${ELCHI_GSLB_ZONE:+--gslb-zone="$ELCHI_GSLB_ZONE"} \
     ${ELCHI_GSLB_ADMIN_EMAIL:+--gslb-admin-email="$ELCHI_GSLB_ADMIN_EMAIL"} \
     ${ELCHI_GSLB_NAMESERVERS:+--gslb-nameservers="$ELCHI_GSLB_NAMESERVERS"} \
@@ -1952,6 +1995,8 @@ main() {
     # /etc/elchi on a virgin box).
     if [ "${ELCHI_DRY_RUN:-0}" != "1" ]; then
       invocation::record "install.sh" ${_ELCHI_INVOCATION_ARGV[@]+"${_ELCHI_INVOCATION_ARGV[@]}"}
+      install -d -m 0755 -o root -g root /etc/elchi
+      settings::save "$SETTINGS_FILE" || die "the settings could not be written to ${SETTINGS_FILE}"
     fi
     orchestrate
   fi

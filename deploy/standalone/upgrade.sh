@@ -76,6 +76,7 @@ NEW_GRAFANA_USER=""
 NEW_GRAFANA_PASSWORD=""
 NEW_CLUSTER_SOURCES=""
 NEW_NO_DIRECT_AGENTS=
+AUTH_FLAGS=()
 FIREWALL_FLAG=""
 PRUNE_VERSIONS=""
 PRUNE_MISSING=0
@@ -140,6 +141,9 @@ Op-mode:
                                      (see install.sh --help)
   --cluster-sources=<csv>           extra IPs / CIDRs allowed to the cluster
                                      ports (see install.sh --help)
+  --service-auth= --agent-auth= --proxy-auth=observe|warn|enforce
+                                    who may talk to the backend without
+                                     identifying itself (default: as it is)
   -h | --help
 
 Examples:
@@ -193,6 +197,7 @@ while [ "$#" -gt 0 ]; do
     --cluster-sources=*)                  NEW_CLUSTER_SOURCES=${1#*=} ;;
     --no-direct-agents)                   NEW_NO_DIRECT_AGENTS=1 ;;
     --firewall|--no-firewall)             FIREWALL_FLAG=$1 ;;
+    --service-auth=*|--agent-auth=*|--proxy-auth=*) AUTH_FLAGS+=("$1") ;;
     --upgrade-os)                         UPGRADE_OS=1 ;;
     --no-upgrade-os)                      UPGRADE_OS=0 ;;
     -h|--help)                            print_usage; exit 0 ;;
@@ -516,7 +521,10 @@ fi
 [ -n "$NEW_MONGO_VERSION" ]      && cmd+=(--mongo-version="$NEW_MONGO_VERSION")
 [ -n "$NEW_GRAFANA_USER" ]       && cmd+=(--grafana-user="$NEW_GRAFANA_USER")
 [ -n "$NEW_GRAFANA_PASSWORD" ]   && cmd+=(--grafana-password="$NEW_GRAFANA_PASSWORD")
-[ "$INSTALL_GSLB" = "1" ]        && cmd+=(--gslb)
+case "$INSTALL_GSLB" in
+  1) cmd+=(--gslb) ;;
+  0) cmd+=(--no-gslb) ;; # install.sh's default is on
+esac
 [ -n "$GSLB_ZONE" ]              && cmd+=(--gslb-zone="$GSLB_ZONE")
 [ -n "$GSLB_ADMIN_EMAIL" ]       && cmd+=(--gslb-admin-email="$GSLB_ADMIN_EMAIL")
 [ -n "$GSLB_NAMESERVERS" ]       && cmd+=(--gslb-nameservers="$GSLB_NAMESERVERS")
@@ -527,9 +535,39 @@ fi
 [ -n "$FIREWALL_FLAG" ]          && cmd+=("$FIREWALL_FLAG")
 [ -n "$NEW_CLUSTER_SOURCES" ]    && cmd+=(--cluster-sources="$NEW_CLUSTER_SOURCES")
 [ -n "$NEW_NO_DIRECT_AGENTS" ]   && cmd+=(--no-direct-agents)
+cmd+=(${AUTH_FLAGS[@]+"${AUTH_FLAGS[@]}"})
 [ -n "${ELCHI_SSH_USER:-}" ]     && cmd+=(--ssh-user="$ELCHI_SSH_USER")
 [ -n "${ELCHI_SSH_KEY:-}" ]      && cmd+=(--ssh-key="$ELCHI_SSH_KEY")
 [ -n "${ELCHI_SSH_PORT:-}" ]     && cmd+=(--ssh-port="$ELCHI_SSH_PORT")
+
+# recover_settings — an installation from before settings.env: what the flags
+# above do not carry is read from the files it was rendered into, and handed to
+# install.sh in the environment. That run writes settings.env.
+recover_settings() {
+  local conf unit=/etc/systemd/system name
+  # take <setting> <file> <pattern, its first group the value>
+  take() {
+    local v
+    [ -f "$2" ] && [ -z "${!1+x}" ] || return 0
+    v=$(sed -nE "s~${3}.*~\\1~p" "$2" | sed -n 1p)
+    [ -z "$v" ] || export "$1=$v"
+  }
+  conf=$(printf '%s\n' /etc/elchi/*/config-prod.yaml | sed -n 1p)
+  take ELCHI_TLS_ENABLED "$conf" '^ELCHI_TLS_ENABLED: *"([^"]*)"'
+  if [ "$CUR_MONGO_MODE" = "external" ]; then
+    for name in DATABASE SCHEME PORT REPLICASET TLS_ENABLED AUTH_SOURCE AUTH_MECHANISM; do
+      take "ELCHI_MONGO_${name}" "$conf" "^MONGODB_${name}: *\"([^\"]*)\""
+    done
+    take ELCHI_MONGO_TIMEOUT_MS "$conf" '^MONGODB_TIMEOUTMS: *"([^"]*)"'
+  fi
+  take ELCHI_TIMEZONE "${unit}/elchi-controller.service" '^Environment=TZ=([^ ]*)'
+  take ELCHI_VM_RETENTION "${unit}/elchi-victoriametrics.service" '.*-retentionPeriod=([^ ]+)'
+  take ELCHI_VM_DATA_DIR "${unit}/elchi-victoriametrics.service" '.*-storageDataPath=([^ ]+)'
+  take ELCHI_COLLECTOR_RETENTION_DAYS /etc/elchi/collector.env '^RETENTION_DAYS=(.*)'
+  take ELCHI_CLICKHOUSE_DATABASE /etc/elchi/collector.env '^CLICKHOUSE_DATABASE=(.*)'
+  take ELCHI_GRAFANA_ALLOW_PLUGINS "${ELCHI_CONFIG}/grafana/grafana.ini" '^allow_loading_unsigned_plugins *= *(.*)'
+}
+[ -f "${ELCHI_SETTINGS_FILE:-/etc/elchi/settings.env}" ] || recover_settings
 
 log::step "Re-running install.sh with merged version set"
 log::info "executing: ${cmd[*]}"

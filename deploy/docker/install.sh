@@ -47,6 +47,22 @@ export ELCHI_ETC GEN_DIR CONFIG_DIR SECRETS_DIR TLS_DIR ELCHI_DASHBOARDS_DIR
 . "${ELCHI_DOCKER_DIR}/lib/render.sh"
 # shellcheck source=/dev/null
 . "${ELCHI_DOCKER_DIR}/lib/stackgen.sh"
+# shellcheck source=lib/settings.sh
+. "${ELCHI_DOCKER_DIR}/lib/settings.sh"
+# What a run without the flag keeps from the one before (lib/settings.sh). The
+# modes of --service-auth & co. and the credentials have files of their own.
+SETTINGS_KEPT="ELCHI_NODES ELCHI_MAIN_ADDRESS ELCHI_PORT ELCHI_TLS_ENABLED ELCHI_TLS_SAN ELCHI_IMAGE_REPO
+  ELCHI_NO_SSH ELCHI_SSH_USER ELCHI_SSH_PORT ELCHI_SSH_KEY ELCHI_TUNE_HOST ELCHI_OVERLAY_MTU ELCHI_PLACEMENT_M1
+  ELCHI_MONGO_MODE ELCHI_MONGO_URI ELCHI_MONGO_HOSTS ELCHI_MONGO_USERNAME ELCHI_MONGO_PASSWORD
+  ELCHI_MONGO_DATABASE ELCHI_MONGO_SCHEME ELCHI_MONGO_PORT ELCHI_MONGO_REPLICASET ELCHI_MONGO_TLS_ENABLED
+  ELCHI_MONGO_AUTH_SOURCE ELCHI_MONGO_AUTH_MECHANISM ELCHI_MONGO_TIMEOUT_MS
+  ELCHI_INSTALL_COLLECTOR ELCHI_COLLECTOR_RETENTION_DAYS ELCHI_CLICKHOUSE_MODE ELCHI_CLICKHOUSE_URI
+  ELCHI_CLICKHOUSE_DATABASE ELCHI_CLICKHOUSE_TABLE ELCHI_VM_MODE ELCHI_VM_ENDPOINT ELCHI_VM_RETENTION
+  ELCHI_INSTALL_GSLB ELCHI_GSLB_ZONE ELCHI_GSLB_PUBLISH ELCHI_GSLB_ADMIN_EMAIL ELCHI_GSLB_FORWARDERS
+  ELCHI_GSLB_REGIONS ELCHI_GSLB_TLS_SKIP_VERIFY ELCHI_GSLB_TTL ELCHI_GSLB_SYNC_INTERVAL ELCHI_GSLB_TIMEOUT
+  ELCHI_CORS_ALLOWED_ORIGINS ELCHI_JWT_ACCESS_TOKEN_DURATION ELCHI_JWT_REFRESH_TOKEN_DURATION
+  ELCHI_ENABLE_DEMO ELCHI_LOG_LEVEL ELCHI_LOG_FORMAT ELCHI_UI_PORT ELCHI_UI_API_URL"
+SETTINGS_KEPT=$(printf '%s ' $SETTINGS_KEPT) # one line: settings.sh looks a name up between spaces
 
 STACK_NAME=${ELCHI_STACK_NAME:-elchi}
 OFFLINE_BUNDLE=""
@@ -58,8 +74,14 @@ elchi Docker Swarm installer
 
 Usage: install.sh --main-address=<dns|ip> [options]
 
-Required:
+Required (the first time):
   --main-address=<dns|ip>     Public address (TLS SAN + UI API_URL).
+
+A re-run and an upgrade keep every setting they do not repeat
+(<etc-dir>/secrets/settings.env, root only). A flag given empty (--tls-san=)
+goes back to the default; --gslb, --collector, --tune-host, --ssh, --no-demo and
+--no-gslb-publish undo their opposites. Versions are not kept: without a
+--*-version flag this installer's own (versions.env) are installed.
 
 Common:
   --port=<n>                  Public Envoy port (default: 443).
@@ -170,12 +192,16 @@ for arg in "$@"; do
     --rotate-jwt)          export ELCHI_ROTATE_JWT=start ;;
     --rotate-jwt-finish)   export ELCHI_ROTATE_JWT=finish ;;
     --no-gslb)             export ELCHI_INSTALL_GSLB=0 ;;
+    --gslb)                export ELCHI_INSTALL_GSLB=1 ;;
     --gslb-zone=*)         export ELCHI_GSLB_ZONE=${arg#*=} ;;
     --gslb-publish)        export ELCHI_GSLB_PUBLISH=1 ;;
+    --no-gslb-publish)     export ELCHI_GSLB_PUBLISH=0 ;;
     --gslb-forwarders=*)   export ELCHI_GSLB_FORWARDERS=${arg#*=} ;;
     --gslb-regions=*)      export ELCHI_GSLB_REGIONS=${arg#*=} ;;
     --no-collector)        export ELCHI_INSTALL_COLLECTOR=0 ;;
+    --collector)           export ELCHI_INSTALL_COLLECTOR=1 ;;
     --no-tune-host)        export ELCHI_TUNE_HOST=0 ;;
+    --tune-host)           export ELCHI_TUNE_HOST=1 ;;
     --overlay-mtu=*)       export ELCHI_OVERLAY_MTU=${arg#*=} ;;
     --nodes=*)             export ELCHI_NODES=${arg#*=} ;;
     --ssh-user=*)          export ELCHI_SSH_USER=${arg#*=}; _SSH_USER_GIVEN=1 ;;
@@ -183,6 +209,7 @@ for arg in "$@"; do
     --ssh-key=*)           export ELCHI_SSH_KEY=${arg#*=}; _SSH_KEY_GIVEN=1 ;;
     --ssh-password=*)      export ELCHI_SSH_PASSWORD=${arg#*=} ;;
     --no-ssh)              export ELCHI_NO_SSH=1 ;;
+    --ssh)                 export ELCHI_NO_SSH=0 ;;
     --mongo=*)             export ELCHI_MONGO_MODE=${arg#*=} ;;
     --mongo-uri=*)         export ELCHI_MONGO_URI=${arg#*=} ;;
     --mongo-hosts=*)       export ELCHI_MONGO_HOSTS=${arg#*=} ;;
@@ -197,6 +224,7 @@ for arg in "$@"; do
     --grafana-user=*)      export ELCHI_GRAFANA_USER=${arg#*=} ;;
     --grafana-password=*)  export ELCHI_GRAFANA_PASSWORD=${arg#*=} ;;
     --enable-demo)         export ELCHI_ENABLE_DEMO=true ;;
+    --no-demo)             export ELCHI_ENABLE_DEMO=false ;;
     --log-level=*)         export ELCHI_LOG_LEVEL=${arg#*=} ;;
     --ui-port=*)           export ELCHI_UI_PORT=${arg#*=} ;;
     --offline=*)           OFFLINE_BUNDLE=${arg#*=} ;;
@@ -216,6 +244,13 @@ for arg in "$@"; do
     *) die "unknown argument: $arg (see --help)" ;;
   esac
 done
+
+# ----- settings of the last run, for what this one does not say ------------
+SETTINGS_FILE="${SECRETS_DIR}/settings.env"
+if [ -d "$CONFIG_DIR" ] && [ -x "$SECRETS_DIR" ] && [ ! -e "$SETTINGS_FILE" ]; then
+  log::warn "the last run was of an installer that kept no settings: give every flag of the installation once more, a missing one falls back to its default"
+fi
+settings::load "$SETTINGS_FILE" "$@"
 
 # ----- defaults (fall back to versions.env) --------------------------------
 export ELCHI_BACKEND_VARIANTS=${ELCHI_BACKEND_VARIANTS:-$ELCHI_DEFAULT_BACKEND_VARIANTS}
@@ -254,6 +289,7 @@ fi
 # installer. stackgen derives all placement from --nodes — no node-label flags.
 # TLS on unless the operator picked plaintext via --port=80 with no override.
 if [ -z "${ELCHI_TLS_ENABLED:-}" ]; then
+  SETTINGS_KEPT=${SETTINGS_KEPT/ELCHI_TLS_ENABLED /} # follows the port, next time too
   if [ "$ELCHI_PORT" = "80" ]; then export ELCHI_TLS_ENABLED=false; else export ELCHI_TLS_ENABLED=true; fi
 fi
 [ "$ELCHI_TLS_MODE" = "provided" ] || [ "$ELCHI_TLS_MODE" = "self-signed" ] || die "--tls must be self-signed or provided"
@@ -266,6 +302,10 @@ preflight() {
   require_cmd docker
   docker info >/dev/null 2>&1 || die "cannot talk to the Docker daemon (is it running? do you have permission?)"
   require_cmd openssl
+  # The controllers sign their calls to each other with the time.
+  if command -v timedatectl >/dev/null 2>&1 && timedatectl show 2>/dev/null | grep -q '^NTPSynchronized=no'; then
+    log::warn "this host's clock is not synchronized (NTP). Every node needs it: controllers whose clocks differ refuse each other's calls, with --service-auth=enforce soon, in every mode beyond 10 minutes"
+  fi
 
   local state
   state=$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null || echo inactive)
@@ -1022,6 +1062,7 @@ main() {
   tune_host
   load_offline
   etc_prepare
+  settings::save "$SETTINGS_FILE" || die "the settings could not be written to ${SETTINGS_FILE}"
   copy_assets
   secrets::mint
   rotate_jwt
