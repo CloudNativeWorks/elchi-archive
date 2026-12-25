@@ -2225,17 +2225,23 @@ cmd_show_secret() {
 # and the secret is only swapped when that went through. Secrets travel in
 # the environment, never on the command line.
 rotate::reencrypt_jwt() {
-  local new=$1 old first_variant bin conf rc
+  local new=$1 old
   old=$(secrets::value ELCHI_JWT_SECRET)
   [ -n "$old" ] || die "ELCHI_JWT_SECRET is not in /etc/elchi/secrets.env"
   log::warn "ELCHI_JWT_SECRET also seals the licence key and API key, the ACME account keys, EAB and DNS credentials and the HA pairs' heartbeat keys in Mongo."
   log::warn "They are re-encrypted with the new secret first, then every backend process restarts and every session is invalidated."
   confirm "Rotate the JWT secret now?" || die "aborted; nothing changed"
+  rotate::reseal "$old" "$new" "the secret was NOT rotated"
+}
 
+# rotate::reseal <old> <new> <what did not happen when it fails>
+rotate::reseal() {
+  local old=$1 new=$2 not=$3 first_variant bin conf rc
   first_variant=$(awk '/^  backend_variants:/{f=1; next} f && /^    -/{print $2; exit}' "${ELCHI_ETC}/topology.full.yaml")
   bin=$(elchi_backend_binary "$first_variant")
   conf="$(elchi_version_dir "$first_variant")/config-prod.yaml"
   if ! "$bin" elchi-reencrypt --help >/dev/null 2>&1; then
+    [ -z "$(secrets::value ELCHI_JWT_SECRET_PREVIOUS || true)" ] || return 0 # said when it began
     log::warn "this backend (${first_variant}) has no elchi-reencrypt: after the rotation the licence must be re-activated, ACME accounts and DNS credentials re-entered and every HA pair's key rotated (PUT … rotate_secret)"
     confirm "Continue WITHOUT re-encrypting?" || die "aborted; nothing changed"
     return 0
@@ -2247,7 +2253,7 @@ rotate::reencrypt_jwt() {
   case "$rc" in
     0) log::ok "sealed stores re-encrypted" ;;
     2) log::warn "some values open with neither secret (listed above); they were unreadable before this rotation too and stay as they are" ;;
-    *) die "re-encryption failed (exit ${rc}); the secret was NOT rotated — fix the cause and rerun" ;;
+    *) die "re-encryption failed (exit ${rc}); ${not} — fix the cause and rerun" ;;
   esac
 }
 
@@ -2256,6 +2262,8 @@ cmd_rotate_secret() {
 
   if [ "$name" = "jwt-finish" ]; then
     [ -n "$(secrets::value ELCHI_JWT_SECRET_PREVIOUS || true)" ] || die "no rotation of the JWT secret is under way"
+    # what a node stored with the old secret until its own restart
+    rotate::reseal "$(secrets::value ELCHI_JWT_SECRET_PREVIOUS)" "$(secrets::value ELCHI_JWT_SECRET)" "the previous secret is still accepted"
     secrets::set ELCHI_JWT_SECRET_PREVIOUS ""
     _ship_backend_config
     log::ok "the previous JWT secret is no longer accepted"

@@ -980,7 +980,7 @@ reen='echo "$ELCHI_REENCRYPT_OLD_SECRET>$ELCHI_REENCRYPT_NEW_SECRET $*" >> /t/re
 printf '#!/bin/bash\n[ "$2" != --help ] || exit 0\n%s\n' "$reen" > /t/backend; chmod +x /t/backend
 { sed '/^# ----- dispatch/,$d' standalone/elchi-stack | sed 's/^require_root$/:/'; } > /t/stack-lib
 sa(){ ( cd standalone; bash -c '. lib/common.sh; . lib/secrets.sh; . lib/topology.sh; . lib/backend.sh
-eval "$(sed -n "/^rotate::reencrypt_jwt()/,/^}/p; /^cmd_rotate_secret()/,/^}/p" elchi-stack)"
+eval "$(sed -n "/^rotate::reencrypt_jwt()/,/^}/p; /^rotate::reseal()/,/^}/p; /^cmd_rotate_secret()/,/^}/p" elchi-stack)"
 elchi_backend_binary(){ echo /t/backend; }; elchi_version_dir(){ echo /t/rot/v; }; _ship_backend_config(){ backend::sync_from_secrets; echo shipped; }
 cmd_rotate_secret "$1"' _ "$1" ) >/t/log 2>&1; }
 s(){ sed -n "s/^$1=//p" /t/rot/secrets.env; }
@@ -993,14 +993,16 @@ yes "standalone: the next attempt goes on with the same new secret" [ "$(sort -u
 yes "standalone: it is new, the one before is accepted still, the backend has both" [ "${#new} $(s ELCHI_JWT_SECRET_PREVIOUS) $(sed 's/.*: //' /t/rot/v/config-prod.yaml | paste -sd, -) $(ls /t/rot | grep -c next)" = "64 one \"$new\",\"one\" 0" ]
 yes "standalone: neither is in the output" [ "$(grep -cE "$new|one>" /t/log)" = 0 ]
 sa jwt && echo "standalone: a second rotation is taken"; yes "standalone: a second one waits for the end of the first" [ "$(s ELCHI_JWT_SECRET) $(s ELCHI_JWT_SECRET_PREVIOUS)" = "$new one" ]
-sa jwt-finish || echo "standalone: $(tail -2 /t/log)"; yes "standalone: jwt-finish ends it" [ "$(s ELCHI_JWT_SECRET)$(s ELCHI_JWT_SECRET_PREVIOUS) $(grep -c 'PREVIOUS: ""' /t/rot/v/config-prod.yaml)" = "$new 1" ]
+echo 1 > /t/rc; sa jwt-finish && echo "standalone: a finish that could not re-encrypt is taken"
+yes "standalone: without re-encrypting once more the one before stays" [ "$(s ELCHI_JWT_SECRET_PREVIOUS) $(tail -n1 /t/reen | cut -d' ' -f1)" = "one one>$new" ]
+echo 0 > /t/rc; : > /t/reen; sa jwt-finish || echo "standalone: $(tail -2 /t/log)"; yes "standalone: jwt-finish re-encrypts once more and ends it" [ "$(cut -d' ' -f1 /t/reen) $(s ELCHI_JWT_SECRET)$(s ELCHI_JWT_SECRET_PREVIOUS) $(grep -c 'PREVIOUS: ""' /t/rot/v/config-prod.yaml)" = "one>$new $new 1" ]
 echo 2 > /t/rc; sa jwt; yes "standalone: values that were unreadable before do not stop it" [ "$(s ELCHI_JWT_SECRET_PREVIOUS) $(s ELCHI_GSLB_SECRET)" = "$new g" ]
 
 rm -rf /t/rot/* /t/reen; mkdir -p /t/rot/s /t/rot/c; printf one > /t/rot/s/ELCHI_JWT_SECRET; touch /t/rot/c/config-prod-v2.yaml
 sw(){ ( cd docker; ELCHI_ROTATE_JWT=$1 bash -c 'set -euo pipefail; export SECRETS_DIR=/t/rot/s CONFIG_DIR=/t/rot/c STACK_NAME=elchi ELCHI_BACKEND_VARIANTS=v2
 . lib/common.sh; . lib/settings.sh; . lib/render.sh; . lib/stackgen.sh
 docker(){ printf "%s\n" "$@" > /t/argv; ('"$reen"'); }
-eval "$(sed -n "/^rotate_jwt()/,/^}/p" install.sh)"; rotate_jwt' ) >/t/log 2>&1; }
+eval "$(sed -n "/^rotate_jwt()/,/^}/p; /^reseal_jwt()/,/^}/p" install.sh)"; rotate_jwt' ) >/t/log 2>&1; }
 f(){ cat "/t/rot/s/$1" 2>/dev/null || true; }
 echo 1 > /t/rc; sw start && echo "swarm: a failed re-encryption is taken"
 yes "swarm: a failed re-encryption leaves the secret" [ "$(f ELCHI_JWT_SECRET) $(f ELCHI_JWT_SECRET_PREVIOUS)" = "one " ]
@@ -1009,12 +1011,14 @@ yes "swarm: the next attempt goes on with the same new secret" [ "$(cut -d' ' -f
 yes "swarm: it is new, the one before is accepted still" [ "${#new} $(f ELCHI_JWT_SECRET_PREVIOUS) $(ls /t/rot/s | paste -sd, -)" = "64 one ELCHI_JWT_SECRET,ELCHI_JWT_SECRET_PREVIOUS" ]
 yes "swarm: neither is in the output or an argument" [ "$(cat /t/log /t/argv | grep -cE "$new|^one")" = 0 ]
 sw start && echo "swarm: a second rotation is taken"; yes "swarm: a second one waits for the end of the first" [ "$(f ELCHI_JWT_SECRET) $(f ELCHI_JWT_SECRET_PREVIOUS)" = "$new one" ]
-sw finish || echo "swarm: $(tail -2 /t/log)"; yes "swarm: --rotate-jwt-finish ends it" [ "$(f ELCHI_JWT_SECRET)$(f ELCHI_JWT_SECRET_PREVIOUS)" = "$new" ]
+echo 1 > /t/rc; sw finish && echo "swarm: a finish that could not re-encrypt is taken"
+yes "swarm: without re-encrypting once more the one before stays" [ "$(f ELCHI_JWT_SECRET_PREVIOUS) $(tail -n1 /t/reen | cut -d' ' -f1)" = "one one>$new" ]
+echo 0 > /t/rc; : > /t/reen; sw finish || echo "swarm: $(tail -2 /t/log)"; yes "swarm: --rotate-jwt-finish re-encrypts once more and ends it" [ "$(cut -d' ' -f1 /t/reen) $(f ELCHI_JWT_SECRET)$(f ELCHI_JWT_SECRET_PREVIOUS)" = "one>$new $new" ]
 BODY
 )
 IN
 ) || out+=$'\n'"stopped"
-  same "keep, rotation" "$out" 13
+  same "keep, rotation" "$out" 15
 }
 # The kind installer, with tools that tell what they were asked.
 keep_kind(){

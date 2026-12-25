@@ -730,33 +730,40 @@ tls_covers() {
 # The new one is on the disk before anything is sealed with it, and an attempt
 # after a failed one takes the same: what is already re-encrypted stays readable.
 rotate_jwt() {
-  local prev="${SECRETS_DIR}/ELCHI_JWT_SECRET_PREVIOUS" cur="${SECRETS_DIR}/ELCHI_JWT_SECRET" new rc=0 v
+  local prev="${SECRETS_DIR}/ELCHI_JWT_SECRET_PREVIOUS" cur="${SECRETS_DIR}/ELCHI_JWT_SECRET"
   case "${ELCHI_ROTATE_JWT:-}" in
     '') return 0 ;;
     finish)
       [ -s "$prev" ] || die "no rotation of the JWT secret is under way"
+      # what a service stored with the old secret until its own restart
+      reseal_jwt "$(cat "$prev")" "$(cat "$cur")" "the previous secret is still accepted"
       : > "$prev"; log::ok "the previous JWT secret is no longer accepted"; return 0 ;;
   esac
   [ ! -s "$prev" ] || die "the last rotation is not finished: --rotate-jwt-finish first"
   [ -s "$cur" ] || die "there is no JWT secret to rotate"
-  v=$(csv_split "$ELCHI_BACKEND_VARIANTS" | head -n1)
-  [ -f "${CONFIG_DIR}/config-prod-${v}.yaml" ] || die "there is no ${CONFIG_DIR}/config-prod-${v}.yaml: rotate without changing the version"
   local next="${cur}.next"
   [ -s "$next" ] || settings::put "$next" "$(rand_hex 32)" || die "the secret was NOT rotated"
-  new=$(cat "$next")
+  reseal_jwt "$(cat "$cur")" "$(cat "$next")" "the secret was NOT rotated"
+  { settings::put "$prev" "$(cat "$cur")" && mv -f "$next" "$cur"; } \
+    || die "the stores are re-encrypted, but the new secret is not in place: make room on the disk, remove ${prev}, run --rotate-jwt again"
+  log::ok "JWT secret rotated; when every service is up again: --rotate-jwt-finish"
+}
+
+# reseal_jwt <old> <new> <what did not happen when it fails>
+reseal_jwt() {
+  local v rc=0
+  v=$(csv_split "$ELCHI_BACKEND_VARIANTS" | head -n1)
+  [ -f "${CONFIG_DIR}/config-prod-${v}.yaml" ] || die "there is no ${CONFIG_DIR}/config-prod-${v}.yaml: rotate without changing the version"
   log::step "Re-encrypting what the JWT secret seals"
-  ELCHI_REENCRYPT_OLD_SECRET=$(cat "$cur") ELCHI_REENCRYPT_NEW_SECRET=$new \
+  ELCHI_REENCRYPT_OLD_SECRET=$1 ELCHI_REENCRYPT_NEW_SECRET=$2 \
     docker run --rm --network "${STACK_NAME}_elchi-net" -e ELCHI_REENCRYPT_OLD_SECRET -e ELCHI_REENCRYPT_NEW_SECRET \
       -v "${CONFIG_DIR}/config-prod-${v}.yaml:/config/config-prod.yaml:ro" "$(stackgen::_backend_image "$v")" \
       elchi-reencrypt --config /config/config-prod.yaml || rc=$?
   case "$rc" in
     0) ;;
     2) log::warn "some values open with neither secret (listed above); they were unreadable before and stay as they are" ;;
-    *) die "re-encryption failed (exit ${rc}); the secret was NOT rotated" ;;
+    *) die "re-encryption failed (exit ${rc}); $3" ;;
   esac
-  { settings::put "$prev" "$(cat "$cur")" && mv -f "$next" "$cur"; } \
-    || die "the stores are re-encrypted, but the new secret is not in place: make room on the disk, remove ${prev}, run --rotate-jwt again"
-  log::ok "JWT secret rotated; when every service is up again: --rotate-jwt-finish"
 }
 
 # ----- ClickHouse HA: create the Replicated database on each member --------
