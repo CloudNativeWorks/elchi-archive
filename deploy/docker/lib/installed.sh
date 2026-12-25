@@ -30,6 +30,14 @@ installed::read() {
   _stack ELCHI_OVERLAY_MTU 'network\.driver\.mtu:' "$(sed -nE 's/.*network\.driver\.mtu: *"?([0-9]+).*/\1/p' "$stack" 2>/dev/null || true)" ''
   if [ -f /etc/sysctl.d/99-elchi.conf ]; then settings::now ELCHI_TUNE_HOST 1; else settings::now ELCHI_TUNE_HOST 0; fi
 
+  # A third-party image of another repository was chosen; one of the installer's
+  # own moves with the installer, like every version.
+  for key in ENVOY:envoy MONGO:mongo CLICKHOUSE:clickhouse GRAFANA:grafana VM:victoriametrics OTEL:otel; do
+    v=$(sed -nE "/^  elchi-${key#*:}(-1)?:/,/^    image:/s/^    image: *//p" "$stack" 2>/dev/null | sed -n 1p || true)
+    w=ELCHI_DEFAULT_${key%:*}_IMAGE
+    [ -z "$v" ] || [ "$(installed::_repo "$v")" = "$(installed::_repo "${!w}")" ] || settings::now "ELCHI_${key%:*}_IMAGE" "$v"
+  done
+
   # Swarm knows its nodes by id, not by what --nodes called them; one node
   # without --nodes is the one that can be told.
   n=$(grep -cE '^  elchi-controller-node[0-9]+:' "$stack" 2>/dev/null || true)
@@ -87,6 +95,9 @@ installed::read() {
       settings::now ELCHI_GSLB_REGIONS "$(sed -nE 's/^ *regions +(.*)/\1/p' "$core")"
       if grep -qE '^ *tls_skip_verify' "$core"; then settings::now ELCHI_GSLB_TLS_SKIP_VERIFY 1; else settings::now ELCHI_GSLB_TLS_SKIP_VERIFY 0; fi
     fi
+    if grep -qsE '^ *require_signing' "$core"; then settings::now ELCHI_GSLB_AUTH_MODE enforce; else settings::now ELCHI_GSLB_AUTH_MODE observe; fi
+    v=$(sed -nE 's/^ *node_ip +(.*)/\1/p' "$core" 2>/dev/null || true)
+    [ "$v" = "${SETTINGS_NOW[ELCHI_MAIN_ADDRESS]:-}" ] || settings::now ELCHI_GSLB_NODE_IP "$v"
     for key in ELCHI_GSLB_FORWARDERS ELCHI_GSLB_REGIONS; do
       # shellcheck disable=SC2086 # words to a list
       [ -z "${SETTINGS_NOW[$key]:-}" ] || settings::now "$key" "$(printf '%s\n' ${SETTINGS_NOW[$key]} | paste -sd, -)"
@@ -110,7 +121,11 @@ installed::read() {
   settings::take ELCHI_UI_PORT "${CONFIG_DIR}/envoy.yaml" '.*address: tasks\.elchi-ui, port_value: *([0-9]+)'
   if settings::take ELCHI_UI_API_URL "$ui" '^ *API_URL: *(.*),'; then
     v=${SETTINGS_NOW[ELCHI_UI_API_URL]}
-    case "$v" in \"*\") v=${v#\"}; settings::now ELCHI_UI_API_URL "${v%\"}" ;; *) settings::now ELCHI_UI_API_URL '' ;; esac
+    # Installers until 2026-07 wrote the main address there: nobody's choice.
+    w=https; [ "${SETTINGS_NOW[ELCHI_TLS_ENABLED]:-true}" = true ] || w=http
+    w="\"${w}://${SETTINGS_NOW[ELCHI_MAIN_ADDRESS]:-}"
+    case "${SETTINGS_NOW[ELCHI_PORT]:-443}" in 80|443) ;; *) w+=":${SETTINGS_NOW[ELCHI_PORT]}" ;; esac
+    case "$v" in "${w}\"") settings::now ELCHI_UI_API_URL '' ;; \"*\") v=${v#\"}; settings::now ELCHI_UI_API_URL "${v%\"}" ;; *) settings::now ELCHI_UI_API_URL '' ;; esac
   fi
 
   for key in ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH; do
@@ -122,6 +137,9 @@ installed::read() {
   done
   unset -f _conf _core _stack
 }
+
+# installed::_repo <image> — without its tag and digest.
+installed::_repo() { local i=${1%%@*}; case "${i##*/}" in *:*) i=${i%:*} ;; esac; printf '%s' "$i"; }
 
 # installed::_constraint <service> <stack file> — where the stack puts it.
 installed::_constraint() { [ ! -f "$2" ] || sed -n "/^  $1:/,/constraints:/s/.*constraints: *\[\"\(.*\)\"\].*/\1/p" "$2" | sed -n 1p; }

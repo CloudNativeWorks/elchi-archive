@@ -53,7 +53,7 @@ export ELCHI_ETC GEN_DIR CONFIG_DIR SECRETS_DIR TLS_DIR ELCHI_DASHBOARDS_DIR
 . "${ELCHI_DOCKER_DIR}/lib/installed.sh"
 # What a run without the flag keeps from the one before (lib/settings.sh). The
 # modes of --service-auth & co. and the credentials have files of their own.
-SETTINGS_KEPT="ELCHI_NODES ELCHI_MAIN_ADDRESS ELCHI_PORT ELCHI_TLS_ENABLED ELCHI_TLS_SAN ELCHI_IMAGE_REPO
+SETTINGS_KEPT="ELCHI_STACK_NAME ELCHI_NODES ELCHI_MAIN_ADDRESS ELCHI_PORT ELCHI_TLS_ENABLED ELCHI_TLS_SAN ELCHI_IMAGE_REPO
   ELCHI_NO_SSH ELCHI_SSH_USER ELCHI_SSH_PORT ELCHI_SSH_KEY ELCHI_TUNE_HOST ELCHI_OVERLAY_MTU ELCHI_PLACEMENT_M1
   ELCHI_MONGO_MODE ELCHI_MONGO_URI ELCHI_MONGO_HOSTS ELCHI_MONGO_USERNAME ELCHI_MONGO_PASSWORD
   ELCHI_MONGO_DATABASE ELCHI_MONGO_SCHEME ELCHI_MONGO_PORT ELCHI_MONGO_REPLICASET ELCHI_MONGO_TLS_ENABLED
@@ -63,15 +63,17 @@ SETTINGS_KEPT="ELCHI_NODES ELCHI_MAIN_ADDRESS ELCHI_PORT ELCHI_TLS_ENABLED ELCHI
   ELCHI_INSTALL_GSLB ELCHI_GSLB_ZONE ELCHI_GSLB_PUBLISH ELCHI_GSLB_ADMIN_EMAIL ELCHI_GSLB_FORWARDERS
   ELCHI_GSLB_REGIONS ELCHI_GSLB_TLS_SKIP_VERIFY ELCHI_GSLB_TTL ELCHI_GSLB_SYNC_INTERVAL ELCHI_GSLB_TIMEOUT
   ELCHI_CORS_ALLOWED_ORIGINS ELCHI_JWT_ACCESS_TOKEN_DURATION ELCHI_JWT_REFRESH_TOKEN_DURATION
-  ELCHI_OUTBOUND_LOOPBACK_PORTS ELCHI_TRUSTED_PROXIES ELCHI_ENABLE_DEMO ELCHI_LOG_LEVEL ELCHI_LOG_FORMAT ELCHI_UI_PORT ELCHI_UI_API_URL"
+  ELCHI_OUTBOUND_LOOPBACK_PORTS ELCHI_TRUSTED_PROXIES ELCHI_ENABLE_DEMO ELCHI_LOG_LEVEL ELCHI_LOG_FORMAT ELCHI_UI_PORT ELCHI_UI_API_URL
+  ELCHI_GSLB_AUTH_MODE ELCHI_GSLB_NODE_IP
+  ELCHI_ENVOY_IMAGE ELCHI_MONGO_IMAGE ELCHI_CLICKHOUSE_IMAGE ELCHI_GRAFANA_IMAGE ELCHI_VM_IMAGE ELCHI_OTEL_IMAGE"
 SETTINGS_KEPT=$(printf '%s ' $SETTINGS_KEPT) # one line: settings.sh looks a name up between spaces
 SETTINGS_NO_FLAG="ELCHI_TLS_ENABLED ELCHI_VM_RETENTION ELCHI_COLLECTOR_RETENTION_DAYS ELCHI_CLICKHOUSE_DATABASE ELCHI_CLICKHOUSE_TABLE
   ELCHI_GSLB_ADMIN_EMAIL ELCHI_GSLB_TLS_SKIP_VERIFY ELCHI_GSLB_TTL ELCHI_GSLB_SYNC_INTERVAL ELCHI_GSLB_TIMEOUT ELCHI_GSLB_PUBLISH
-  ELCHI_CORS_ALLOWED_ORIGINS ELCHI_JWT_ACCESS_TOKEN_DURATION ELCHI_JWT_REFRESH_TOKEN_DURATION ELCHI_LOG_FORMAT ELCHI_UI_API_URL"
+  ELCHI_CORS_ALLOWED_ORIGINS ELCHI_JWT_ACCESS_TOKEN_DURATION ELCHI_JWT_REFRESH_TOKEN_DURATION ELCHI_LOG_FORMAT ELCHI_UI_API_URL ELCHI_GSLB_NODE_IP
+  ELCHI_ENVOY_IMAGE ELCHI_MONGO_IMAGE ELCHI_CLICKHOUSE_IMAGE ELCHI_GRAFANA_IMAGE ELCHI_VM_IMAGE ELCHI_OTEL_IMAGE"
 SETTINGS_NO_FLAG=$(printf '%s ' $SETTINGS_NO_FLAG)
 SETTINGS_TLS_BY_PORT=1 # TLS follows --port when nobody chose
 
-STACK_NAME=${ELCHI_STACK_NAME:-elchi}
 OFFLINE_BUNDLE=""
 ELCHI_DRY_RUN=0
 
@@ -128,6 +130,10 @@ Features / external services:
   --no-gslb                   Disable the CoreDNS GSLB service.
   --gslb-zone=<domain>        GSLB authoritative zone (default: elchi.local).
   --gslb-publish              Publish CoreDNS :53 on the host (ingress).
+  --gslb-auth=observe|enforce enforce: the DNS nodes never send the zone's secret
+                              itself and accept only signed calls. Last step of an
+                              update: every controller and CoreDNS new first
+                              (default: observe, both are accepted).
   --no-collector              Disable elchi-collector + ClickHouse.
   --no-tune-host              Don't apply kernel sysctl tuning to the host(s)
                               (default: tune). Use on a shared / externally-
@@ -183,7 +189,7 @@ Operational:
                               cross-DC / tunnelled links where path MTU < 1500.
                               Symptom of needing it: large HTTP responses hang
                               while small ones load. Recreate the stack to apply.
-  --stack-name=<name>         Swarm stack name (default: elchi).
+  --stack-name=<name>         Swarm stack name (default: elchi). Kept.
   --placement-m1="<expr>"     Placement constraint for stateful services
                               (default: "node.role == manager").
   --dry-run                   Render config + stack file only; no deploy.
@@ -217,6 +223,7 @@ for arg in "$@"; do
     --gslb-zone=*)         export ELCHI_GSLB_ZONE=${arg#*=} ;;
     --gslb-publish)        export ELCHI_GSLB_PUBLISH=1 ;;
     --no-gslb-publish)     export ELCHI_GSLB_PUBLISH=0 ;;
+    --gslb-auth=*)         export ELCHI_GSLB_AUTH_MODE=${arg#*=} ;;
     --gslb-forwarders=*)   export ELCHI_GSLB_FORWARDERS=${arg#*=} ;;
     --gslb-regions=*)      export ELCHI_GSLB_REGIONS=${arg#*=} ;;
     --no-collector)        export ELCHI_INSTALL_COLLECTOR=0 ;;
@@ -257,7 +264,7 @@ for arg in "$@"; do
     --trusted-proxies=*)   export ELCHI_TRUSTED_PROXIES=${arg#*=} ;;
     --ui-port=*)           export ELCHI_UI_PORT=${arg#*=} ;;
     --offline=*)           OFFLINE_BUNDLE=${arg#*=} ;;
-    --stack-name=*)        STACK_NAME=${arg#*=} ;;
+    --stack-name=*)        export ELCHI_STACK_NAME=${arg#*=} ;;
     --state-dir=*)         ELCHI_STATE_DIR=${arg#*=}; export ELCHI_STATE_DIR
                            # Only the generated stack.yml lives under STATE; the
                            # editable config tree stays at ELCHI_ETC (--etc-dir).
@@ -279,8 +286,14 @@ SETTINGS_FILE="${SECRETS_DIR}/settings.env"
 installed::read || true
 settings::load "$SETTINGS_FILE" || exit 1
 settings::mongo || exit 1
+# With --ssh-key on record a new node is given that key: every node has to
+# accept the one that is used.
+[ -z "${ELCHI_SSH_KEY:-}" ] || _SSH_BOOTSTRAP_KEY=$ELCHI_SSH_KEY
+[ -z "${ELCHI_SSH_USER:-}" ] || _SSH_USER_GIVEN=1
 
 # ----- defaults (fall back to versions.env) --------------------------------
+export ELCHI_STACK_NAME=${ELCHI_STACK_NAME:-elchi}
+STACK_NAME=$ELCHI_STACK_NAME
 export ELCHI_BACKEND_VARIANTS=${ELCHI_BACKEND_VARIANTS:-$ELCHI_DEFAULT_BACKEND_VARIANTS}
 export ELCHI_UI_VERSION=${ELCHI_UI_VERSION:-$ELCHI_DEFAULT_UI_VERSION}
 export ELCHI_COREDNS_VERSION=${ELCHI_COREDNS_VERSION:-$ELCHI_DEFAULT_COREDNS_VERSION}
@@ -298,6 +311,8 @@ export ELCHI_CLICKHOUSE_DATABASE=${ELCHI_CLICKHOUSE_DATABASE:-elchi}
 export ELCHI_CLICKHOUSE_TABLE=${ELCHI_CLICKHOUSE_TABLE:-api_events_raw}
 export ELCHI_COLLECTOR_RETENTION_DAYS=${ELCHI_COLLECTOR_RETENTION_DAYS:-7}
 export ELCHI_VM_MODE=${ELCHI_VM_MODE:-local}
+# One spelling on record, in the stack and read back.
+if [ "$ELCHI_VM_MODE" = external ]; then ELCHI_VM_ENDPOINT=$(render::_vm_url); export ELCHI_VM_ENDPOINT; fi
 export ELCHI_VM_RETENTION=${ELCHI_VM_RETENTION:-15d}
 export ELCHI_MONGO_TIMEOUT_MS=${ELCHI_MONGO_TIMEOUT_MS:-9000}
 export ELCHI_GSLB_PUBLISH=${ELCHI_GSLB_PUBLISH:-0}
@@ -305,6 +320,8 @@ export ELCHI_GSLB_TLS_SKIP_VERIFY=${ELCHI_GSLB_TLS_SKIP_VERIFY:-0}
 export ELCHI_GSLB_TTL=${ELCHI_GSLB_TTL:-300}
 export ELCHI_GSLB_SYNC_INTERVAL=${ELCHI_GSLB_SYNC_INTERVAL:-1m}
 export ELCHI_GSLB_TIMEOUT=${ELCHI_GSLB_TIMEOUT:-4s}
+export ELCHI_GSLB_AUTH_MODE=${ELCHI_GSLB_AUTH_MODE:-observe}
+gslb::check
 export ELCHI_CORS_ALLOWED_ORIGINS=${ELCHI_CORS_ALLOWED_ORIGINS:-*}
 export ELCHI_OUTBOUND_LOOPBACK_PORTS=${ELCHI_OUTBOUND_LOOPBACK_PORTS:-}
 export ELCHI_TRUSTED_PROXIES=${ELCHI_TRUSTED_PROXIES:-auto}
@@ -347,6 +364,13 @@ if [ -z "${ELCHI_TLS_ENABLED:-}" ]; then
 fi
 [ "$ELCHI_TLS_MODE" = "provided" ] || [ "$ELCHI_TLS_MODE" = "self-signed" ] || die "--tls must be self-signed or provided"
 
+# An image of one's own is kept with its tag, unlike the installer's.
+for _key in ENVOY MONGO CLICKHOUSE GRAFANA VM OTEL; do
+  _own=ELCHI_DEFAULT_${_key}_IMAGE; _key=ELCHI_${_key}_IMAGE
+  [ -z "${!_key:-}" ] || [ "${!_key##*:}" = "${!_own##*:}" ] \
+    || log::warn "${_key}=${!_key} is used; this installer's own is ${!_own}"
+done
+
 [ -n "${ELCHI_MAIN_ADDRESS:-}" ] || { usage; echo; die "--main-address is required"; }
 settings::changes || exit 1
 
@@ -378,6 +402,7 @@ preflight() {
     log::ok "Swarm initialized${adv:+ (${adv#--advertise-addr=})}"
   else
     log::ok "Swarm active"
+    one_stack
     # Guard against a LEFTOVER swarm from an earlier run that advertises the
     # wrong address. For a multi-node topology the manager must advertise M1's
     # own IP (= first --nodes); if a stale swarm advertises something else
@@ -397,6 +422,26 @@ preflight() {
   fi
   log::info "stack=${STACK_NAME} main=${ELCHI_MAIN_ADDRESS} port=${ELCHI_PORT} tls=${ELCHI_TLS_ENABLED}"
   log::info "backend variants: ${ELCHI_BACKEND_VARIANTS}"
+}
+
+# one_stack — does another stack run from this run's files, or hold its port?
+# Deploying under a second name would start an empty installation beside it.
+one_stack() {
+  local ids list name stack mounts ports
+  ids=$(docker service ls -q) || die "the services of this Swarm cannot be listed (is this node a manager?)"
+  [ -n "$ids" ] || return 0
+  # shellcheck disable=SC2086 # one word per service
+  list=$(docker service inspect --format '{{.Spec.Name}}|{{index .Spec.Labels "com.docker.stack.namespace"}}|{{with .Spec.TaskTemplate.ContainerSpec}}{{range .Mounts}}{{.Source}} {{end}}{{end}}|{{range .Endpoint.Ports}}{{.PublishedPort}} {{end}}' $ids) \
+    || die "the services of this Swarm cannot be read; run this again"
+  while IFS='|' read -r name stack mounts ports; do
+    [ "$stack" != "$STACK_NAME" ] || continue
+    case " $mounts" in *" ${CONFIG_DIR}/"*)
+      die "the stack '${stack}' runs from ${ELCHI_ETC}, and this run would deploy a second one, '${STACK_NAME}': nothing is changed. Give --stack-name=${stack} (it is kept from then on), or for another installation an --etc-dir, --state-dir and --port of its own" ;;
+    esac
+    case " $ports" in *" ${ELCHI_PORT} "*)
+      die "port ${ELCHI_PORT} is published by the service ${name}, which is not of the stack '${STACK_NAME}': nothing is changed. If that is this installation, give --stack-name=${stack:-its name}, else another --port=" ;;
+    esac
+  done <<<"$list"
 }
 
 # ----- orchestrate: from M1, SSH into the other nodes and join the Swarm ---
@@ -453,8 +498,9 @@ orchestrate_swarm() {
   fi
   ssh::configure
   # Generate + distribute an SSH key (prompting for each node's password once,
-  # unless --ssh-key / --ssh-password given), then use the key for everything.
-  ssh::bootstrap "${ELCHI_SSH_USER:-root}" "${ELCHI_SSH_PORT:-22}" "${todo[@]}"
+  # unless --ssh-key / --ssh-password given), then use the key for everything:
+  # for the nodes that joined before, too.
+  ssh::bootstrap "${ELCHI_SSH_USER:-root}" "${ELCHI_SSH_PORT:-22}" "${nodes[@]:1}"
   local tok mgr
   tok=$(docker swarm join-token -q worker 2>/dev/null) || die "could not read swarm worker join-token (is M1 a manager?)"
   mgr=$(docker node inspect self --format '{{with .ManagerStatus}}{{.Addr}}{{end}}' 2>/dev/null)
@@ -835,29 +881,37 @@ enforce_ask() {
   done < <(csv_split "$ELCHI_BACKEND_VARIANTS")
 }
 
-# backends_current — is every backend task that is up one of this run's images?
-# What cannot be read is not.
-backends_current() {
-  local services tasks img state want
-  services=$(docker service ls --format '{{.Name}}') || return 1
-  services=$(grep -E "^${STACK_NAME}_elchi-(registry|controller-node[0-9]+|cp-.*-node[0-9]+)\$" <<<"$services") || return 1
+# backends_old — the backend services that are not seen running one of this
+# run's images, in every task. What cannot be read is not seen.
+backends_old() {
+  local services tasks svc task img state want seen
+  services=$(docker service ls --format '{{.Name}}' | grep -E "^${STACK_NAME}_elchi-(registry|controller-node[0-9]+|cp-.*-node[0-9]+)\$") \
+    || { echo "none can be listed"; return 0; }
   # shellcheck disable=SC2086 # one word per service
-  tasks=$(docker service ps --no-trunc --filter desired-state=running --format '{{.Image}} {{.CurrentState}}' $services) || return 1
-  [ -n "$tasks" ] || return 1
+  tasks=$(docker service ps --no-trunc --filter desired-state=running --format '{{.Name}} {{.Image}} {{.CurrentState}}' $services) || tasks=''
   want=$(while IFS= read -r img; do stackgen::_backend_image "$img"; echo; done < <(csv_split "$ELCHI_BACKEND_VARIANTS"))
-  while read -r img state; do
-    grep -qxF -- "${img%%@*}" <<<"$want" && [ "${state%% *}" = Running ] || return 1
-  done <<<"$tasks"
+  while IFS= read -r svc; do
+    seen=0
+    while read -r task img state; do
+      [[ "$task" == "$svc".* ]] || continue
+      seen=1
+      grep -qxF -- "${img%%@*}" <<<"$want" && [ "${state%% *}" = Running ] || { seen=0; break; }
+    done <<<"$tasks"
+    [ "$seen" = 1 ] || echo "$svc"
+  done <<<"$services"
 }
 
 # enforce_last — the last step: a service of the version before would be
 # refused by the first new one, so the mode waits until all of them are new.
 enforce_last() {
   [ -n "${ELCHI_ENFORCE_LATER:-}" ] || return 0
-  local mode
-  if [ "$HEALTH_OK" != 1 ] || ! backends_current; then
-    die "the stack is deployed, but not every backend service is seen running this version: ${ELCHI_ENFORCE_LATER} is NOT set to enforce and stays as it was. Give the flag again when they are up"
-  fi
+  local mode try
+  for try in 1 2 3 4 5 6; do
+    ENFORCE_OLD=$(backends_old | paste -sd' ' -)
+    [ -n "$ENFORCE_OLD" ] || break
+    [ "$try" = 6 ] || sleep 5
+  done
+  [ -z "$ENFORCE_OLD" ] || return 0 # main says so, after the summary
   log::step "Setting enforce: ${ELCHI_ENFORCE_LATER}"
   for mode in $ELCHI_ENFORCE_LATER; do settings::put "${SECRETS_DIR}/${mode}" enforce || die "${mode} is not saved"; done
   render::all
@@ -883,9 +937,7 @@ deploy() {
 }
 
 # ----- health wait + summary ----------------------------------------------
-HEALTH_OK=0 # did the last wait see every service up?
 health_wait() {
-  HEALTH_OK=0
   log::step "Waiting for services to converge"
   # First-time multi-node deploys pull every image on every node — that can
   # take several minutes. Default 10 min; the loop prints live progress so the
@@ -907,7 +959,6 @@ health_wait() {
     if [ -z "$pending" ] && [ "$total" -gt 0 ]; then
       log::ok "all ${total} services converged"
       docker stack services "$STACK_NAME" 2>/dev/null || true
-      HEALTH_OK=1
       return 0
     fi
     # Print on change, or at least every 20s (heartbeat) so it's clearly alive.
@@ -1206,6 +1257,11 @@ main() {
   metrics_close
   enforce_last
   summary
+  # As the standalone installer: deployed, but not all that was asked for.
+  [ -z "${ENFORCE_OLD:-}" ] || {
+    log::err "the stack is deployed, but ${ELCHI_ENFORCE_LATER} is NOT set to enforce and stays as it was. Not seen running this version: ${ENFORCE_OLD}. Give the flag again when they are"
+    exit 3
+  }
 }
 
 main "$@"

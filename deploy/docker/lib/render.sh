@@ -160,8 +160,10 @@ render::_mongo_uri() {
 render::_vm_url() {
   if [ "${ELCHI_VM_MODE:-local}" = "external" ]; then
     [ -n "${ELCHI_VM_ENDPOINT:-}" ] || die "--vm=external requires --vm-endpoint=..."
-    if [[ "$ELCHI_VM_ENDPOINT" == *://* ]]; then printf '%s' "${ELCHI_VM_ENDPOINT%/}"
-    else printf 'http://%s' "${ELCHI_VM_ENDPOINT%/}"; fi
+    local url=$ELCHI_VM_ENDPOINT
+    while [[ "$url" == */ ]]; do url=${url%/}; done
+    [[ "$url" == *://* ]] || url=http://$url
+    printf '%s' "$url"
     return
   fi
   printf 'http://%s:%s' "$SVC_VM" "$PORT_VICTORIAMETRICS"
@@ -902,6 +904,8 @@ render::coredns() {
 
   local tls_skip=''
   [ "${ELCHI_GSLB_TLS_SKIP_VERIFY:-0}" = "1" ] && tls_skip='        tls_skip_verify'
+  local signing='' # no line of its own when it is not set: the file stays as it is
+  [ "${ELCHI_GSLB_AUTH_MODE:-observe}" = enforce ] && signing=$'\n        require_signing'
   local regions_clause=''
   if [ -n "${ELCHI_GSLB_REGIONS:-}" ]; then
     regions_clause="        regions $(csv_split "$ELCHI_GSLB_REGIONS" | tr '\n' ' ')"
@@ -922,7 +926,7 @@ ${zone}:${PORT_COREDNS} {
         sync_interval ${sync}
         timeout ${timeout}
 ${regions_clause}
-${tls_skip}
+${tls_skip}${signing}
         webhook 0.0.0.0:${PORT_COREDNS_WEBHOOK}
         fallthrough
     }

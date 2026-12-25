@@ -76,12 +76,29 @@ its own is given.
 
 `enforce` refuses who does not identify itself, so it is set as the last step,
 after every node was seen running this version; otherwise the run ends with the
-mode as it was.
+mode as it was: the stack is deployed, the run names the services that are not
+new and ends with exit code 3.
+
+`--gslb-auth=enforce` (default `observe`) is the last step of an update of the
+DNS nodes: CoreDNS then never sends the zone's secret itself and accepts only
+signed calls (`require_signing` in the Corefile). Update every controller and
+CoreDNS first, set it, then change the secret: the old one crossed the network.
+It needs a CoreDNS newer than v0.1.4; with an older one, which would not start,
+the run stops before it changes anything.
+
+The images of other vendors can come from a mirror: `ELCHI_ENVOY_IMAGE`,
+`ELCHI_MONGO_IMAGE`, `ELCHI_CLICKHOUSE_IMAGE`, `ELCHI_GRAFANA_IMAGE`,
+`ELCHI_VM_IMAGE`, `ELCHI_OTEL_IMAGE` (`sudo NAME=value bash install.sh …`). They
+are kept with their tag; a run says when the installer's own has another one.
+
+`--stack-name=` is kept too. An installation of an earlier installer that has
+another name than `elchi` needs it once more; a run that would deploy a second
+stack from the same files, or on the same port, stops and names the first.
 
 `--main-address=` (required the first time) · `--port=` (443) · `--ui-port=` (8080) ·
 `--backend-version=<csv>` · `--ui-version=` · `--coredns-version=` ·
 `--collector-version=` · `--image-repo=` · `--tls=self-signed|provided`
-(`--cert= --key=`) · `--no-gslb` / `--gslb-zone=` / `--gslb-publish` ·
+(`--cert= --key=`) · `--no-gslb` / `--gslb-zone=` / `--gslb-publish` / `--gslb-auth=observe|enforce` ·
 `--no-collector` · `--mongo=local|external` (`--mongo-uri=`, or the parts:
 `--mongo-hosts=` … see `--help`) · `--clickhouse=…` ·
 `--vm=…` · `--grafana-user= --grafana-password=` · `--enable-demo` · `--outbound-loopback-ports=` · `--trusted-proxies=` ·
@@ -242,7 +259,12 @@ through Envoy (xDS, agents, UI) drop and reconnect.
 deploy/docker/upgrade.sh   --ui-version=v1.9.4   # rolling update; the settings stay
 deploy/docker/uninstall.sh                  # remove stack, keep data volumes
 deploy/docker/uninstall.sh --purge          # also drop volumes, configs, secrets, state
+                                            # and the CA (/etc/elchi.ca)
 ```
+
+Going back needs nothing for the certificate: the Swarm installers of before
+keep the one that is there. An older CoreDNS does not start with
+`--gslb-auth=enforce`: set `--gslb-auth=observe` first.
 
 ## High availability (multi-node)
 
@@ -305,9 +327,8 @@ Keeper quorum.
 > -q "SELECT count() FROM system.replicas"` (0 while tables exist in
 > `system.tables` = per-member data silos).
 >
-> **Reruns of an HA stack must re-pass `--nodes`** — replica count is
-> derived from it on every run; the installer now refuses a single-node
-> rerun against a live HA stack instead of silently degrading it.
+> The replica count follows `--nodes`, which a re-run keeps; the installer
+> refuses a single-node rerun against a live HA stack.
 
 ### HA limitations / notes
 

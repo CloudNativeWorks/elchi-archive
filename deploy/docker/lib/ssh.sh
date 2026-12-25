@@ -149,6 +149,7 @@ ssh::bootstrap() {
   for h in "${hosts[@]}"; do
     ssh::is_local "$h" && continue
     if _key_ok "$h"; then log::node "$h" "SSH key already accepted — skip"; continue; fi
+    [ -f "${kp}.pub" ] || die "${h} does not accept the key ${kp}, and there is no ${kp}.pub to put there: add it to ${user}'s authorized_keys on ${h}"
     local pw=${ELCHI_SSH_PASSWORD:-}
     if [ -z "$pw" ]; then
       [ "${ELCHI_NON_INTERACTIVE:-0}" = "1" ] && die "key not on ${h} and --non-interactive set; pass --ssh-key= or --ssh-password="

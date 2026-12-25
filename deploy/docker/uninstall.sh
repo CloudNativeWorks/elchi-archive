@@ -18,7 +18,7 @@ ELCHI_DOCKER_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && 
 # shellcheck source=/dev/null
 . "${ELCHI_DOCKER_DIR}/lib/ssh.sh"
 
-STACK_NAME=${ELCHI_STACK_NAME:-elchi}
+STACK_NAME=${ELCHI_STACK_NAME:-}
 ELCHI_STATE_DIR=${ELCHI_STATE_DIR:-${HOME:-/root}/.elchi-docker}
 ELCHI_ETC=${ELCHI_ETC:-/etc/elchi}
 PURGE=0; PURGE_DATA=0; LEAVE_SWARM=0
@@ -42,6 +42,10 @@ for arg in "$@"; do
     *) die "unknown argument: $arg" ;;
   esac
 done
+
+# The name the installer kept.
+STACK_NAME=${STACK_NAME:-$(sed -n 's/^ELCHI_STACK_NAME=//p' "${ELCHI_ETC}/secrets/settings.env" 2>/dev/null || true)}
+STACK_NAME=${STACK_NAME:-elchi}
 
 require_cmd docker
 # Default to the key the installer minted, so no flags are needed on teardown.
@@ -122,6 +126,8 @@ if [ "$PURGE" = "1" ]; then
     | while read -r c; do docker config rm "$c" >/dev/null 2>&1 || true; done
   docker secret ls --format '{{.Name}}' 2>/dev/null | { grep '^elchi_' || true; } \
     | while read -r s; do docker secret rm "$s" >/dev/null 2>&1 || true; done
+  # The CA of the certificates made here, with its key, lies beside the tree.
+  [ -d "${ELCHI_ETC}.ca" ] && rm -rf "${ELCHI_ETC}.ca" && log::info "removed ${ELCHI_ETC}.ca" || true
   [ -d "$ELCHI_ETC" ] && rm -rf "$ELCHI_ETC" && log::info "removed ${ELCHI_ETC}" || true
   [ -d "$ELCHI_STATE_DIR" ] && rm -rf "$ELCHI_STATE_DIR" && log::info "removed state dir ${ELCHI_STATE_DIR}" || true
   # host tuning installed by default (skip with install --no-tune-host).
