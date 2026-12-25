@@ -206,7 +206,6 @@ step_standalone(){
     validate "$n" $y
     is "$n: the installer says so" 1 "$(grep -c 'metric queries .* stay open to everybody' "$WORK/render.log" || true)"
     if route $y - "443 8080 19000"; then metrics "$n" https://127.0.0.1:443 "n1*:8428"; else bad "$n: envoy did not start"; fi; }
-  is "the two installers name the same backend for it" 1 "$(grep -h '^ELCHI_METRICS_ROUTE_SINCE=' "$SRC"/deploy/standalone/lib/versions.sh "$SRC"/deploy/docker/versions.env | sort | uniq -c | awk '$1 == 2 {n++} END {print n+0}')"
   render_standalone "ELCHI_NODES=fd00::1,fd00::2 ELCHI_NODE_HOSTNAMES=n1,n2 ELCHI_MAIN_ADDRESS=fd00::1" \
     && { validate "standalone, IPv6" $y; backend_calls "standalone, IPv6" '/etc/elchi/elchi-v*/common.env /etc/elchi/elchi-v*/config-prod.yaml' "$own"; }
   render_standalone "ELCHI_NODES=10.0.0.1 ELCHI_NODE_HOSTNAMES=n1 ELCHI_MAIN_ADDRESS=10.0.0.1 ELCHI_VM_MODE=external ELCHI_VM_ENDPOINT=http://vm.example.com:8428" \
@@ -516,7 +515,7 @@ for f in "" --firewall --no-firewall; do
   echo "[$f] $(bash upgrade.sh --backend-version="$1" $f 2>&1 | grep ARGS | grep -oE -- '--(no-)?firewall( |$)' | tr -d ' ')"
 done
 mv install.real install.sh
-set +u; eval "$(sed -n '/^parse_args()/,/^}/p' install.sh)"; defaults(){ :; }
+set +u; eval "$(sed -n '/^parse_args()/,/^}/p' install.sh)"; for f in defaults proxies::check gslb::check; do eval "$f(){ :; }"; done
 for f in "" --firewall --no-firewall; do ELCHI_NO_FIREWALL=''; parse_args --nodes=a --main-address=a --port=443 $f; echo "parsed [$f] $ELCHI_NO_FIREWALL"; done
 IN
 ) || out+=" (stopped)"
@@ -532,23 +531,28 @@ parsed [--no-firewall] 1" "$out"
   out=$(sh_in "$VARIANTS" <<'IN' 2>&1
 cd /t/deploy/standalone; mv install.sh install.real
 for rc in 0 1 3 "3 complete"; do
-  printf '#!/bin/bash\n[ -z "%s" ] || echo complete > "$ELCHI_COMPLETE_FILE"\nexit %s\n' "${rc#?}" "${rc% *}" > install.sh
+  printf '#!/bin/bash\n[ -z "%s" ] || printf "complete\\nthe mode is NOT set\\n" > "$ELCHI_COMPLETE_FILE"\nexit %s\n' "${rc#?}" "${rc% *}" > install.sh
   got=0; bash upgrade.sh --backend-version="$1" --skip-health-gate >/t/up 2>&1 || got=$?
-  echo "$rc: $got $(grep -o 'upgrade complete' /t/up)"
+  echo "$rc: $got $(grep -o 'upgrade complete' /t/up)$([ "$got" != 3 ] || grep -oE ' (the mode|a firewall rule) is .*' /t/up)"
 done
 mv install.real install.sh
 IN
 ) || out+=" (stopped)"
-  is "upgrade.sh finishes an install that lacks a firewall rule, and fails" "0: 0 upgrade complete
+  is "upgrade.sh finishes an install that is complete with a remark, fails, and ends with that remark" "0: 0 upgrade complete
 1: 1 
 3: 1 
-3 complete: 3 upgrade complete" "$out"
+3 complete: 3 upgrade complete the mode is NOT set" "$out"
 }
 
 # step_keep — a re-run and an upgrade keep every setting the user gave, in all
 # four installers. The installer's own code runs, up to what it renders.
+since(){ # one line each, an empty one too
+  sed -n 's/^ELCHI_METRICS_ROUTE_SINCE="\(.*\)"$/\1/p' "$SRC/deploy/standalone/lib/versions.sh"; sed -n 's/^ELCHI_METRICS_ROUTE_SINCE="\(.*\)"$/\1/p' "$SRC/deploy/docker/versions.env"
+  local tpl=$HELM_DIR/charts/elchi-stack/templates/_helpers.tpl; [[ ! -f $tpl ]] || sed -n '/define "elchi-stack.metricsRouteSince"/{n;s/^{{- end.*//;p;}' "$tpl"
+}
 step_keep(){
   echo "== keep: settings over a re-run and an upgrade =="
+  is "both installers, and the chart if it is there, name one release for the metric queries" "1 1" "$(since | sort -u | wc -l | tr -d ' ') $(since | sort -u | grep -cE '^v[0-9]+\.[0-9]+\.[0-9]+$')"
   is "keep: both installers have the same settings.sh" "" "$(diff "$SRC/deploy/standalone/lib/settings.sh" "$SRC/deploy/docker/lib/settings.sh" || true)"
   envoy_box "$ENVOY" --tmpfs /small:size=32k
   keep_files; keep_standalone; keep_swarm; keep_rotation; keep_kind; keep_helm
@@ -575,7 +579,7 @@ getent group elchi >/dev/null || { groupadd elchi; useradd -g elchi elchi; }
 # install.sh up to the rendered configuration of node 1, without its services
 { sed '$d' install.sh; cat <<'TRY'
 main(){
-  parse_args "$@"; source_libs
+  parse_args "$@"; _load_secrets_from_file; source_libs
   ssh::is_local(){ [ "$1" = 10.0.0.1 ]; }
   export ELCHI_NODE_HOSTNAMES=n1,n2 ELCHI_NODE_INDEX=1 ELCHI_NODE_HOST=10.0.0.1
   if [ "$ELCHI_SKIP_ORCHESTRATION" != 1 ]; then
@@ -591,6 +595,9 @@ main(){
     orchestrate_close_bridge(){ :; }; firewall::settle(){ echo settled > /t/settled; }; verify::print_summary(){ :; }
     rm -f /t/settled; eval "the_end(){ local -a hosts=(); $(sed -n '/^  orchestrate_close_bridge /,/^}/p' "$0.real")"
     set +e; ( set -e; the_end ); end_rc=$?; set -e
+    install -d /opt/elchi-installer; _orchestrate_secrets k > /opt/elchi-installer/.orch-secrets.env
+    declare -F coredns::render_corefile >/dev/null || . lib/coredns.sh
+    install -d "${COREDNS_CONF%/*}"; [ "$ELCHI_INSTALL_GSLB" = 1 ] && coredns::render_corefile || rm -f "$COREDNS_CONF"
     collector::_mongo_uri > /t/collector-uri; printf '%s\n' "$@" > /t/argv
     cp "$ELCHI_ETC/$(csv_split "$ELCHI_BACKEND_VARIANTS" | head -1)/config-prod.yaml" /t/config
     ssh::run_sudo(){ shift 3; printf '%s\n' "$@" > /t/remote; }
@@ -617,7 +624,8 @@ all=(--nodes=10.0.0.1,10.0.0.2 --main-address=elchi.example.com --port=8443 --ho
   --gslb-ttl=60 --gslb-sync-interval=2m --gslb-timeout=9s --gslb-static-records=x:1.2.3.4 --gslb-forwarders=1.1.1.1
   --outbound-loopback-ports=8389,5000 --trusted-proxies=auto,203.0.113.7 --cors-origins=https://ui.example.com --jwt-access-duration=2h --jwt-refresh-duration=9h --enable-demo --log-level=debug --log-format=json
   --service-auth=enforce --agent-auth=warn --proxy-auth=enforce --cluster-sources=192.0.2.7)
-N=1; run "${all[@]}" --backend-version="$V"
+export ELCHI_CLICKHOUSE_TABLE=my_events ELCHI_LOG_REPORT_CALLER=false
+N=1; run "${all[@]}" --backend-version="$V"; unset ELCHI_CLICKHOUSE_TABLE ELCHI_LOG_REPORT_CALLER
 yes "every setting is given in the first run" [ "$(grep -E '=$' /t/state.1)" = ELCHI_MONGO_URI= ]
 printf 'ELCHI_JWT_SECRET_PREVIOUS=the-one-before\n' >> /etc/elchi/secrets.env # a rotation under way
 N=2; run --backend-version="$V"
@@ -632,7 +640,8 @@ yes "the settings are root's alone" [ "$(stat -c %a /etc/elchi/settings.env)" = 
 # what node 2 is told is what node 1 has; credentials travel in a file
 cp /t/state.2 /t/m1; mapfile -t remote < /t/remote; mv /etc/elchi/settings.env /t/kept; echo ELCHI_GRAFANA_ALLOW_PLUGINS=stale > /etc/elchi/settings.env
 bash try.sh "${remote[@]}" >/t/log 2>&1 || echo "node 2: $(tail -2 /t/log)"
-mask(){ grep -vE '^ELCHI_(MONGO_PASSWORD|CLICKHOUSE_URI|GRAFANA_ALLOW_PLUGINS)=' "$1"; }
+mask(){ grep -v '^ELCHI_GRAFANA_ALLOW_PLUGINS=' "$1"; } # Grafana is on node 1 alone
+yes "every setting without a flag is in that file" [ "$(for k in $(sed -n 's/^SETTINGS_NO_FLAG="\(.*\)"/\1/p' install.sh); do grep "^$k=" /opt/elchi-installer/.orch-secrets.env || echo "$k?"; done | paste -sd' ' -)" = 'ELCHI_TLS_ENABLED=true ELCHI_CLICKHOUSE_USERNAME=elchi ELCHI_CLICKHOUSE_TABLE=my_events ELCHI_LOG_REPORT_CALLER=false' ]
 check "node 2 is told the same" <(mask /t/m1) <(mask /t/state); yes "and reads no settings of its own" [ "$(grep -c =stale /t/state)" = 0 ]; mv /t/kept /etc/elchi/settings.env
 # upgrade.sh, its install.sh being the one above
 upgrade(){ rm -f /t/state /t/config; mv install.sh /t/install.keep; cp try.sh install.sh; cp /t/install.keep install.sh.real
@@ -684,6 +693,17 @@ yes "that run still ends in order: the firewall is settled, and it is complete w
 N=5; run --backend-version="$V" --hostnames= --port=443 --gslb --no-demo --agent-auth=enforce
 yes "a change that was asked for is said" [ "$(sed -n '/^CHANGE/,/^[^ C]/p' /t/log | grep -oE '^  [A-Z_]+' | tr -d ' ' | sort | paste -sd, -)" = AGENT_AUTH,INSTALL_GSLB,PORT ]
 yes "a flag of the run wins, an empty one goes back to the default" [ "$(grep -E '^ELCHI_(HOSTNAMES|PORT|INSTALL_GSLB|ENABLE_DEMO|LOG_LEVEL)=' /t/state.5 | sort | paste -sd, -) $(grep AGENT_AUTH /t/config.5)" = 'ELCHI_ENABLE_DEMO=false,ELCHI_HOSTNAMES=,ELCHI_INSTALL_GSLB=1,ELCHI_LOG_LEVEL=debug,ELCHI_PORT=443 ELCHI_AGENT_AUTH: "enforce"' ]
+# --gslb-auth=, with a CoreDNS that knows it
+core=/etc/elchi/config/coredns/Corefile; signs(){ grep -c '^        require_signing$' $core || true; }
+cp $core /t/core; stops "--gslb-auth=enforce with a CoreDNS that would not start is refused" 'needs a CoreDNS newer than v0.1.4' --gslb-auth=enforce --coredns-version=v0.1.4
+stops "a mode it does not have, too" "use observe or enforce" --gslb-auth=warn
+yes "without it the Corefile has no line for it" [ "$(signs) $(grep -c '^$' $core)" = "0 $(( $(grep -c '^$' /t/core) ))" ]
+run --backend-version="$V" --coredns-version=v0.1.5 --gslb-auth=enforce; got=$(signs); run --backend-version="$V" --coredns-version=v0.1.5
+yes "--gslb-auth=enforce is in the Corefile, after a re-run too, and node 2 is told" [ "$got $(signs) $(grep -c -- '^--gslb-auth=enforce$' /t/remote)" = "1 1 1" ]
+rm /etc/elchi/settings.env; run --backend-version="$V" --coredns-version=v0.1.5 --mongo-version=auto; yes "it is read back from the Corefile" [ "$(signs) $(grep -c '^ELCHI_GSLB_AUTH_MODE=enforce$' /etc/elchi/settings.env)" = "1 1" ]
+run --backend-version="$V" --gslb-auth=observe; sed -i 's/^        webhook/        require_signing\n&/' $core
+stops "a line put there by hand is not dropped without a word" "'enforce' runs, 'observe' would be installed: ELCHI_GSLB_AUTH_MODE=   .install.sh --gslb-auth=" --coredns-version=v0.1.5
+sed -i '/require_signing/d' $core
 N=6; run --backend-version="$V" --mongo-uri=mongodb://other:27017
 yes "another database takes nothing of the one before" [ "$(grep -E '^ELCHI_MONGO_(HOSTS|USERNAME|PASSWORD|REPLICASET)=' /t/state.6 | paste -sd, -)" = 'ELCHI_MONGO_HOSTS=other:27017,ELCHI_MONGO_USERNAME=,ELCHI_MONGO_PASSWORD=,ELCHI_MONGO_REPLICASET=' ]
 mongo(){ grep -E '^MONGODB_(HOSTS|USERNAME|PASSWORD|DATABASE|SCHEME|REPLICASET|TLS_ENABLED|AUTH_SOURCE)=' <(sed 's/: "/=/; s/"$//' "/t/config.$N") | cut -c9- | paste -sd' ' -; }
@@ -708,7 +728,7 @@ BODY
 )
 IN
 ) || out+=$'\n'"stopped"
-  same "keep, standalone" "$out" 49
+  same "keep, standalone" "$out" 56
 }
 keep_swarm(){
   local out
@@ -720,9 +740,10 @@ cd /t/deploy/docker; rm -rf /etc/elchi
 main(){ # the order of the real one, without docker
   [ "$(sed -n '/^main()/,$p' "$0.real" | grep -oE '^  (etc_prepare|settings::save|secrets::mint|render::all)' | tr -d ' ' | paste -sd, -)" = etc_prepare,settings::save,secrets::mint,render::all ] || die "main changed"
   etc_prepare; settings::save "$SETTINGS_FILE" || die "not saved"; secrets::mint; tls_setup; render::all; stackgen::generate
-  if declare -F enforce_last >/dev/null; then # is every service new?
-    HEALTH_OK=1; backends_current(){ [ ! -f /t/oldnode ]; }; verify_bind_sources(){ :; }; distribute_etc(){ :; }; deploy(){ :; }; health_wait(){ :; }; enforce_last
-  fi
+  # is every service new?
+  sleep(){ :; }; backends_old(){ [ ! -f /t/oldnode ] || cat /t/oldnode; }; verify_bind_sources(){ :; }; distribute_etc(){ :; }; deploy(){ :; }; health_wait(){ :; }; summary(){ echo SUMMARY; }
+  eval "the_end(){ $(sed -n '/^  enforce_last$/,/^}/p' "$0.real")"
+  end_rc=0; ( the_end ) || end_rc=$?; [ "$end_rc" = 0 ] || exit "$end_rc"
   etc_harden; render::_mongo_uri > /t/collector-uri
   # what is copied to the other nodes
   eval "$(sed -n '/^distribute_etc()/,/^}/p' "$0.real")"; rm -rf /t/node2; mkdir /t/node2
@@ -783,8 +804,8 @@ for what in MONGO_DATABASE=other INSTALL_GSLB=1 VM_ENDPOINT=http://other:8428; d
   stops "a change nobody asked for stops the run: $k" "$k="
 done
 cp /t/kept /etc/elchi/secrets/settings.env
-touch /t/oldnode; bash try.sh --backend-version="$1" --agent-auth=enforce >/t/log 2>&1 && echo "enforce: set with an old service" || true; rm /t/oldnode
-yes "enforce is not set while a service is not new, and the run says so" [ "$(cat /etc/elchi/secrets/ELCHI_AGENT_AUTH) $(grep -c 'NOT set to enforce' /t/log)" = "warn 1" ]
+echo elchi_elchi-registry > /t/oldnode; rc=0; bash try.sh --backend-version="$1" --agent-auth=enforce >/t/log 2>&1 || rc=$?; rm /t/oldnode
+yes "enforce is not set while a service is not new; the run names it, ends with the summary and with 3" [ "$rc $(cat /etc/elchi/secrets/ELCHI_AGENT_AUTH) $(grep -c SUMMARY /t/log) $(tail -1 /t/log | grep -c 'NOT set to enforce.*: elchi_elchi-registry\.')" = "3 warn 1 1" ]
 N=3; run --backend-version="$1" --tls-san= --port=443 --gslb --collector --tune-host --ssh --no-demo --no-gslb-publish --agent-auth=enforce
 yes "a flag of the run wins, an empty one goes back to the default" [ "$(grep -E '^ELCHI_(TLS_SAN|PORT|INSTALL_GSLB|INSTALL_COLLECTOR|TUNE_HOST|NO_SSH|ENABLE_DEMO|GSLB_PUBLISH|LOG_LEVEL)=' /t/state.3 | cut -c7- | paste -sd, -) $(grep AGENT_AUTH /t/config.3)" = 'PORT=443,TLS_SAN=,NO_SSH=0,TUNE_HOST=1,INSTALL_COLLECTOR=1,INSTALL_GSLB=1,GSLB_PUBLISH=0,ENABLE_DEMO=false,LOG_LEVEL=debug ELCHI_AGENT_AUTH: "enforce"' ]
 N=4; run --backend-version="$1" --port=80; N=5; run --backend-version="$1" --port=443
@@ -799,12 +820,46 @@ N=7; run --backend-version="$1" --mongo=local
 yes "back to the own database: nothing is left of the other" [ "$(mongo | grep -cE 'thedb|us@er|a:27018') $(cat /t/collector-uri | grep -cE 'us%40er|a:27018') $(grep -cE '^ELCHI_MONGO_(URI|HOSTS|USERNAME|PASSWORD)=' /etc/elchi/secrets/settings.env)" = "0 0 0" ]
 cp /t/home/.elchi-docker/gen/stack.yml /t/before; bash try.sh.real --backend-version="$1" --dry-run --port=9443 >/t/log 2>&1 || echo "dry-run: $(tail -2 /t/log)"
 check "a dry run leaves the running stack's file alone" /t/before /t/home/.elchi-docker/gen/stack.yml
+
+# one spelling of an external VictoriaMetrics
+for e in vm.example.com:8428 http://vm.example.com:8428//; do
+  N=8; run --backend-version="$1" --vm=external --vm-endpoint="$e"; cp /etc/elchi/config/grafana/datasources/datasources.yaml /t/ds; N=9; run --backend-version="$1"
+  check "--vm-endpoint=$e goes on without the flag" /t/state.8 /t/state.9; check "and Grafana's address stays" /t/ds /etc/elchi/config/grafana/datasources/datasources.yaml
+done
+yes "it is that address" grep -q 'url: "*http://vm.example.com:8428"*$' /t/ds
+
+# --gslb-auth=
+core=/etc/elchi/config/Corefile; signs(){ grep -c '^        require_signing$' $core || true; }
+stops "--gslb-auth=enforce with a CoreDNS that would not start is refused" 'needs a CoreDNS newer than v0.1.4' --gslb-auth=enforce --coredns-version=v0.1.4
+got=$(signs); run --backend-version="$1" --coredns-version=v0.1.5 --gslb-auth=enforce; got+=$(signs); run --backend-version="$1" --coredns-version=v0.1.5
+yes "--gslb-auth=enforce is in the Corefile, after a re-run too" [ "$got$(signs)" = 011 ]
+rm /etc/elchi/secrets/settings.env; run --backend-version="$1" --coredns-version=v0.1.5 --nodes=h1,h2 --placement-m1=; yes "and is read back from it" [ "$(signs)$(grep -c '^ELCHI_GSLB_AUTH_MODE=enforce$' /t/state)" = 11 ]
+run --backend-version="$1" --gslb-auth=observe
+
+# images and the DNS node's address of one's own
+image(){ awk -v s="  $1:" '$0 == s {f=1} f && $1 == "image:" {print $2; exit}' /t/stack; }
+export ELCHI_VM_IMAGE=mirror:5000/vm:v1.93.5 ELCHI_GRAFANA_IMAGE=mirror:5000/grafana:1.2.3 ELCHI_GSLB_NODE_IP=192.0.2.9
+run --backend-version="$1" --vm=local; unset ELCHI_VM_IMAGE ELCHI_GRAFANA_IMAGE ELCHI_GSLB_NODE_IP; run --backend-version="$1"
+yes "images of one's own and the DNS node's address are kept" [ "$(image elchi-victoriametrics) $(image elchi-grafana) $(grep -c 'node_ip 192.0.2.9$' $core)" = "mirror:5000/vm:v1.93.5 mirror:5000/grafana:1.2.3 1" ]
+yes "one with another tag than the installer's is named" [ "$(grep -oE 'ELCHI_[A-Z]+_IMAGE=[^ ]+ is used' /t/log | paste -sd, -)" = 'ELCHI_GRAFANA_IMAGE=mirror:5000/grafana:1.2.3 is used' ]
+sed -i 's/^ELCHI_DEFAULT_ENVOY_IMAGE=.*/ELCHI_DEFAULT_ENVOY_IMAGE="envoyproxy\/envoy:v9.9.9"/' versions.env
+rm /etc/elchi/secrets/settings.env; run --backend-version="$1" --nodes=h1,h2 --placement-m1=
+yes "they are read back from the stack; the installer's own move with it" [ "$(image elchi-victoriametrics) $(image elchi-envoy) $(grep -c 'node_ip 192.0.2.9$' $core) $(grep -c '^ELCHI_[A-Z]*_IMAGE=.' /t/state)" = "mirror:5000/vm:v1.93.5 envoyproxy/envoy:v9.9.9 1 2" ]
+
+# the UI's address as installers until 2026-07 wrote it
+ui=/etc/elchi/config/ui-config.js; api(){ sed -n 's/^ *API_URL: *\(.*\),$/\1/p' $ui; }
+run --backend-version="$1" --port=8443
+for e in https://elchi.example.com:8443 https://ui.example.com; do
+  sed -i "s~^\( *API_URL: \).*~\1\"$e\",~" $ui; rm -f /etc/elchi/secrets/settings.env; run --backend-version="$1" --nodes=h1,h2 --placement-m1=; run --backend-version="$1" --port=9443; echo "$(api)"
+  run --backend-version="$1" --port=8443
+done > /t/api
+yes "the main address in it was nobody's choice, another one was" [ "$(paste -sd' ' /t/api)" = 'window.location.origin "https://ui.example.com"' ]
 rm -f try.sh try.sh.real install.sh.real
 BODY
 )
 IN
 ) || out+=$'\n'"stopped"
-  same "keep, swarm" "$out" 33
+  same "keep, swarm" "$out" 45
 }
 # What happens to the files themselves: a full disk, a rotation that fails, what
 # a node says of itself. The installers' own functions, with stubs around them.
@@ -850,18 +905,60 @@ node "one that does not run" old "${all/:13/:0}" new
 node "no control plane to be seen" old "elchi-registry.service:11 elchi-controller.service:12" new
 node "nothing to be seen" old "" new
 
-# is every service new? (backends_current)
-sw(){ local n=$1 want=$2; got=$(TASKS=$3 LS=${4:-0} bash -c "$dk; . lib/stackgen.sh; ELCHI_IMAGE_REPO=r:5000/x STACK_NAME=elchi ELCHI_BACKEND_VARIANTS=v2,v3; "'
-eval "$(sed -n "/^backends_current()/,/^}/p" install.sh)"
+# is every service new? (backends_old)
+sw(){ local n=$1 want=$2 got; got=$(TASKS=$3 LS=${4:-0} bash -c "$dk; . lib/stackgen.sh; ELCHI_IMAGE_REPO=r:5000/x STACK_NAME=elchi ELCHI_BACKEND_VARIANTS=v2,v3; "'
+set -o pipefail; eval "$(sed -n "/^backends_old()/,/^}/p" install.sh)"
 docker(){ case "$1 $2" in "service ls") [ "$LS" = 0 ] || return 1; printf "%s\n" elchi_elchi-registry elchi_elchi-controller-node1 elchi_elchi-cp-1-40-2-node1 elchi_elchi-ui other_elchi-registry ;;
   "service ps") [ "$TASKS" != fail ] || return 1; printf "$TASKS" ;; esac; }
-backends_current && echo new || echo old' 2>/dev/null); yes "the stack, $n: $want" [ "$got" = "$want" ]; }
-sw "all on this run's images" new 'r:5000/x/elchi-backend:v2@sha256:a Running 5 seconds ago\nr:5000/x/elchi-backend:v3 Running 1 minute ago\n'
-sw "one on another" old 'r:5000/x/elchi-backend:v2 Running 5 seconds ago\nr:5000/x/elchi-backend:v1 Running 1 minute ago\n'
-sw "one that is starting" old 'r:5000/x/elchi-backend:v2 Running 5 seconds ago\nr:5000/x/elchi-backend:v3 Starting 1 second ago\n'
-sw "no task" old ''
-sw "tasks that cannot be listed" old fail
-sw "services that cannot be listed" old 'r:5000/x/elchi-backend:v2 Running 5 seconds ago\n' 1
+backends_old' 2>/dev/null | sed 's/elchi_elchi-//' | paste -sd, -); yes "the stack, $n: ${want:-all new}" [ "$got" = "$want" ]; }
+r="elchi_elchi-registry.n1 r:5000/x/elchi-backend" c="elchi_elchi-controller-node1.1 r:5000/x/elchi-backend" p="elchi_elchi-cp-1-40-2-node1.1 r:5000/x/elchi-backend"
+sw "all on this run's images" '' "$r:v2@sha256:a Running 5 seconds ago\n$c:v2 Running 1 minute ago\n$p:v3 Running 1 minute ago\n"
+sw "one on another" registry "$r:v2 Running 5 seconds ago\n${r/n1/n2}:v1 Running 1 minute ago\n$c:v2 Running 1 minute ago\n$p:v3 Running 1 minute ago\n"
+sw "one that is starting" cp-1-40-2-node1 "$r:v2 Running 5 seconds ago\n$c:v2 Running 1 minute ago\n$p:v3 Starting 1 second ago\n"
+sw "one without a task" controller-node1 "$r:v2 Running 5 seconds ago\n$p:v3 Running 1 minute ago\n"
+sw "tasks that cannot be listed" registry,controller-node1,cp-1-40-2-node1 fail
+sw "services that cannot be listed" "none can be listed" "$r:v2 Running 5 seconds ago\n" 1
+
+# the stack's name: kept, and a second one from the same files is refused
+one(){ LIST=$2 ST=$1 bash -c "$dk; CONFIG_DIR=/etc/elchi/config ELCHI_ETC=/etc/elchi ELCHI_PORT=443 STACK_NAME=\$ST; "'
+eval "$(sed -n "/^one_stack()/,/^}/p" install.sh)"
+docker(){ case "$2" in ls) echo id ;; inspect) printf "$LIST" ;; esac; }; one_stack; echo went on' 2>&1 | grep -oE 'went on|runs from.*second one|--stack-name=[a-z]*|port 443 is published by the service [a-z_-]*' | paste -sd, -; }
+prod='prod_elchi-ui|prod|/etc/elchi/config/ui-config.js |\nprod_elchi-envoy|prod|/etc/elchi/config/envoy.yaml |443 \n'
+yes "its own stack goes on" [ "$(one prod "$prod")" = "went on" ]
+yes "another one from the same files does not, and is named" [ "$(one elchi "$prod")" = "runs from /etc/elchi, and this run would deploy a second one,--stack-name=prod" ]
+yes "nor one that holds the port" [ "$(one elchi "${prod//etc/srv}")" = "port 443 is published by the service prod_elchi-envoy,--stack-name=prod" ]
+yes "a second installation of its own files and port does" [ "$(one elchi "${prod//443/8443}" | grep -c second)$(one two "$(sed 's/443/8443/g; s/etc/srv/g' <<<"$prod")")" = "1went on" ]
+
+# a node that is added is given the key and the user on record
+mkdir -p /t/ssh; for t in ssh ssh-keygen ssh-copy-id sshpass; do printf '#!/bin/bash\necho "%s $*" >> /t/ssh/calls; [ "%s" != ssh ] || case "$*" in *"-i /t/k "*me@h[23]*) ;; *) exit 255 ;; esac\n' $t $t > /t/ssh/$t; chmod +x /t/ssh/$t; done
+touch /t/k; mkdir -p /t/add/secrets /t/home/.ssh; printf 'ELCHI_STACK_NAME=prod\nELCHI_NODES=h1,h2\nELCHI_MAIN_ADDRESS=a.example\nELCHI_SSH_KEY=/t/k\nELCHI_SSH_USER=me\n# end of the settings\n' > /t/add/secrets/settings.env
+{ sed '$d' docker/install.sh; cat <<'TRY'
+docker(){ case "$1 $2" in "node ls") echo 1; echo 2 ;; "node inspect") case "$*" in *State*) echo ready ;; *) printf 'h%s\t\t\n' "$3" ;; esac ;; "swarm join-token") echo tok ;; esac; }
+orchestrate_swarm; settings::save "$SETTINGS_FILE"; echo "stack=$STACK_NAME"
+TRY
+} > docker/add.sh
+( export HOME=/t/home PATH=/t/ssh:$PATH ELCHI_NON_INTERACTIVE=1; bash docker/add.sh --etc-dir=/t/add --nodes=h1,h2,h3 ) >/t/log 2>&1 || echo "a node is added: $(tail -2 /t/log)"; rm docker/add.sh
+yes "a node is added with the key on record, and only with it" [ "$(grep -vc '^ssh .*-i /t/k .*me@h[23]' /t/ssh/calls) $(grep -c 'me@h3 .*swarm.*join' /t/ssh/calls) $(grep -E '^ELCHI_SSH_(KEY|USER)=' /t/add/secrets/settings.env | paste -sd' ' -)" = "0 1 ELCHI_SSH_USER=me ELCHI_SSH_KEY=/t/k" ]
+yes "the stack's name is kept, too" [ "$(tail -1 /t/log) $(grep -c '^ELCHI_STACK_NAME=prod$' /t/add/secrets/settings.env)" = "stack=prod 1" ]
+
+# uninstall --purge: that stack, and the CA beside the tree
+mkdir -p /t/add.ca; touch /t/add.ca/ca.key; printf '#!/bin/bash\necho "$*" >> /t/ssh/docker\n' > /t/ssh/docker.sh; mkdir /t/dbin; mv /t/ssh/docker.sh /t/dbin/docker; chmod +x /t/dbin/docker
+( export HOME=/t/home PATH=/t/dbin:$PATH; bash docker/uninstall.sh --purge --etc-dir=/t/add ) >/t/log 2>&1 || echo "uninstall: $(tail -2 /t/log)"
+yes "uninstall --purge removes the stack on record and the CA's key" [ "$(grep -c '^stack rm prod$' /t/ssh/docker) $(ls -d /t/add /t/add.ca 2>/dev/null | wc -l)" = "1 0" ]
+
+# another --coredns-version= is installed over the one that is there
+mkdir -p /opt/elchi/bin; printf '#!/bin/sh\necho dns.elchi\n' > /opt/elchi/bin/coredns-elchi; chmod +x /opt/elchi/bin/coredns-elchi
+( cd standalone; . lib/common.sh; . lib/coredns.sh; secrets::value(){ echo s; }; binary::download_and_verify(){ echo "$1 $2 $3" > /t/dl; exit 0; }; coredns::render_corefile(){ exit 0; }
+  ELCHI_INSTALL_GSLB=1 ELCHI_COREDNS_VERSION=v0.1.5 ELCHI_ARCH=amd64; coredns::setup ) >/dev/null 2>&1 || true
+yes "another CoreDNS version replaces the installed one" [ "$(grep -c '/elchi-gslb-v0.1.5/coredns-elchi-linux-amd64 .*\.sha256 /opt/elchi/bin/coredns-elchi$' /t/dl 2>/dev/null)" = 1 ]
+
+# what the DNS node says of itself reaches the operator (curl -f drops the body of a 503)
+for s in healthy degraded; do
+  got=$(S=$s bash -c 'eval "$(sed -n "/^  # GSLB CoreDNS plugin webhook/,/^  fi/p" standalone/lib/verify.sh | sed "1i gslb(){" ; echo "}")"
+ELCHI_INSTALL_GSLB=1 ELCHI_PORT_COREDNS_WEBHOOK=1; verify::_tcp(){ :; }; log::ok(){ echo "ok $*"; }; log::warn(){ echo "warn $*"; }
+curl(){ local a; [ "$S" = healthy ] || for a in "$@"; do [[ "$a" =~ ^(-[a-zA-Z]*f[a-zA-Z]*|--fail)$ ]] && return 22; done; echo "{\"status\":\"$S\"}"; }; gslb' 2>&1)
+  yes "a DNS node that is $s is said to be" [ "$(cut -d' ' -f1-4 <<<"$got")" = "$([ $s = healthy ] && echo ok || echo warn) coredns plugin: $s" ]
+done
 
 yes "no installer gives a program a password as an argument" [ -z "$(grep -rnE -- 'sshpass -p|-pass "?pass:|--password "?\$|-p "?\$(pwd|\{?root_pwd)|reset-admin-password "' standalone docker | grep -v '\.md:')" ]
 yes "the backend's units have 30 s to stop" [ "$(cat standalone/lib/controller.sh standalone/lib/registry.sh standalone/templates/elchi-control-plane@.service.tmpl | grep -c '^TimeoutStopSec=30s$')" = 3 ]
@@ -869,7 +966,7 @@ BODY
 )
 IN
 ) || out+=$'\n'"stopped"
-  same "keep, files" "$out" 20
+  same "keep, files" "$out" 30
 }
 # A rotation of the JWT secret, the backend's elchi-reencrypt being a stub that
 # tells what it was given: RC is its exit code.
@@ -973,7 +1070,7 @@ keep_helm(){
   like "keep, helm: nor when they cannot be listed" 'failed: *forbidden*' "$(enforce envoy-service,envoy-internal,backends=forbidden,gateway=moved false $on --set "$tag")"
   is "keep, helm: what is enforced already is no question" taken "$(enforce envoy-service,envoy-internal,backends=updating,agents=enforce false $on --set "$tag")"
   is "keep, helm: but another mode is" "enforce would refuse backends that still run: elchi-controller-v1 are" "$(enforce envoy-service,envoy-internal,backends=updating,agents=enforce false --set global.auth.agents=enforce,global.auth.services=enforce --set "$tag")"
-  is "keep, helm: the backend pods have 30 s to stop" "elchi-controller 30,elchi-control-plane 30,elchi-registry 30" \
+  is "keep, helm: the backend pods have 30 s to stop, a controller 10 more for its preStop" "elchi-controller 40,elchi-control-plane 30,elchi-registry 30" \
     "$(chart | awk '/^---/{a=""} /^    app: elchi-/ && !a {a=$2} $1 == "terminationGracePeriodSeconds:" {print a, $2}' | sort -r | uniq | awk '{print}' | sort -t' ' -k1,1 | awk '{l[$1]=$0} END {print l["elchi-controller"] "," l["elchi-control-plane"] "," l["elchi-registry"]}')"
   is "keep, helm: the collector's database is the backend's" 'mongodb://u:$(MONGODB_PASSWORD)@a:27018,b:27018/?authSource=log&replicaSet=rs&tls=true&authMechanism=SCRAM-SHA-256' \
     "$(chart --set 'global.installMongo=false,global.installClickhouse=true,global.installCollector=true,global.mongodb.hosts=a\,b:27018,global.mongodb.username=u,global.mongodb.password=longenough,global.mongodb.replicaset=rs,global.mongodb.authSource=log,global.mongodb.authMechanism=SCRAM-SHA-256' --set-string global.mongodb.tlsEnabled=true,global.mongodb.port=27018 | grep -A1 'name: MONGO_URI' | sed -n 's/.*value: "\(.*\)"/\1/p')"

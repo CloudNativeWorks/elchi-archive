@@ -97,6 +97,7 @@ unset -f ufw firewall-cmd
 is "a rule that cannot be added: nothing is closed" 1870 "$(from any | grep -ow 1870)"
 
 # It refuses one source only: the others get in, and the run ends in an error.
+. lib/backend.sh
 eval "finish(){ local -a hosts=(127.0.0.1); $(sed -n '/^  orchestrate_close_bridge "/,/^}/p' install.sh)"
 orchestrate_close_bridge(){ :; }
 verify::print_summary(){ echo SUMMARY; }
@@ -125,7 +126,7 @@ for deny in 443/tcp 9000/tcp 19000/tcp 53/tcp 53/udp reload; do
 done
 is "the way out it names is upgrade.sh, also after add-node" 1 "$(grep -c 'ERR.*/upgrade\.sh' /t/log)"
 rm -f /t/complete; ELCHI_COMPLETE_FILE=/t/complete finished >/dev/null
-is "and it leaves word that the installation is complete" complete "$(cat /t/complete 2>/dev/null || true)"
+is "and it leaves word that the installation is complete, and what is not in place" "complete not every firewall rule is in place (named above)" "$(head -2 /t/complete 2>/dev/null | paste -sd' ' -)"
 fw 10.0.0.1,10.0.0.2,10.0.0.5 n1,n2,n5 2>/dev/null
 ssh::run_sudo(){ return 255; }
 is "a node that cannot be asked is not counted as done" "rc=3 state=managed SUMMARY" "$(finished)"
