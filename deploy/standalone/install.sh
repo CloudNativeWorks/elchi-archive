@@ -69,7 +69,7 @@ SETTINGS_KEPT="ELCHI_NODES ELCHI_MAIN_ADDRESS ELCHI_PORT ELCHI_HOSTNAMES ELCHI_T
   ELCHI_GRAFANA_ALLOW_PLUGINS
   ELCHI_INSTALL_GSLB ELCHI_GSLB_ZONE ELCHI_GSLB_ADMIN_EMAIL ELCHI_GSLB_NAMESERVERS ELCHI_GSLB_REGIONS
   ELCHI_GSLB_TLS_SKIP_VERIFY ELCHI_GSLB_TTL ELCHI_GSLB_SYNC_INTERVAL ELCHI_GSLB_TIMEOUT
-  ELCHI_GSLB_STATIC_RECORDS ELCHI_GSLB_FORWARDERS
+  ELCHI_GSLB_STATIC_RECORDS ELCHI_GSLB_FORWARDERS ELCHI_GSLB_AUTH_MODE
   ELCHI_CORS_ALLOWED_ORIGINS ELCHI_JWT_ACCESS_TOKEN_DURATION ELCHI_JWT_REFRESH_TOKEN_DURATION
   ELCHI_OUTBOUND_LOOPBACK_PORTS ELCHI_TRUSTED_PROXIES ELCHI_ENABLE_DEMO ELCHI_LOG_LEVEL ELCHI_LOG_FORMAT ELCHI_LOG_REPORT_CALLER"
 SETTINGS_KEPT=$(printf '%s ' $SETTINGS_KEPT) # one line: settings.sh looks a name up between spaces
@@ -234,6 +234,7 @@ ELCHI_GSLB_TIMEOUT=${ELCHI_GSLB_TIMEOUT:-4s}
 ELCHI_GSLB_STATIC_RECORDS=${ELCHI_GSLB_STATIC_RECORDS:-}
 ELCHI_GSLB_SECRET=${ELCHI_GSLB_SECRET:-}
 ELCHI_GSLB_FORWARDERS=${ELCHI_GSLB_FORWARDERS:-8.8.8.8,8.8.4.4}
+ELCHI_GSLB_AUTH_MODE=${ELCHI_GSLB_AUTH_MODE:-observe}
 
 # Helm-overridable knobs that previously had no CLI flag. Default values
 # match Helm's `values.yaml`.
@@ -396,6 +397,11 @@ GSLB (CoreDNS — default ON)
   --gslb-nameservers=ns1:ip,ns2:ip    NS records + glue
   --gslb-regions=<csv>                Corefile regions directive
   --gslb-tls-skip-verify              optional (--gslb-tls-verify: back)
+  --gslb-auth=observe|enforce         enforce: the DNS nodes never send the zone's
+                                       secret itself and accept only signed calls.
+                                       Last step of an update: every controller and
+                                       CoreDNS new first (default: observe, both
+                                       are accepted)
 
 Who may talk to the backend (kept until given again; later: elchi-stack auth-mode)
   --service-auth=observe|warn|enforce the controllers, control planes and the
@@ -527,6 +533,7 @@ parse_args() {
       --gslb-regions=*)                       ELCHI_GSLB_REGIONS=${1#*=} ;;
       --gslb-tls-skip-verify)                 ELCHI_GSLB_TLS_SKIP_VERIFY=1 ;;
       --gslb-tls-verify)                      ELCHI_GSLB_TLS_SKIP_VERIFY=0 ;;
+      --gslb-auth=*)                          ELCHI_GSLB_AUTH_MODE=${1#*=} ;;
       --gslb-ttl=*)                           ELCHI_GSLB_TTL=${1#*=} ;;
       --gslb-sync-interval=*)                 ELCHI_GSLB_SYNC_INTERVAL=${1#*=} ;;
       --gslb-timeout=*)                       ELCHI_GSLB_TIMEOUT=${1#*=} ;;
@@ -624,6 +631,7 @@ parse_args() {
   export ELCHI_COLLECTOR_VERSION ELCHI_COLLECTOR_RETENTION_DAYS
   export ELCHI_FORCE_REDOWNLOAD
   proxies::check
+  gslb::check
   export ELCHI_INTERNAL_COMMUNICATION ELCHI_CORS_ALLOWED_ORIGINS ELCHI_OUTBOUND_LOOPBACK_PORTS ELCHI_TRUSTED_PROXIES
   export ELCHI_JWT_ACCESS_TOKEN_DURATION ELCHI_JWT_REFRESH_TOKEN_DURATION
   export ELCHI_ENABLE_DEMO ELCHI_LOG_LEVEL ELCHI_LOG_FORMAT ELCHI_LOG_REPORT_CALLER
@@ -631,7 +639,7 @@ parse_args() {
   export ELCHI_INSTALL_GSLB ELCHI_GSLB_ZONE ELCHI_GSLB_ADMIN_EMAIL
   export ELCHI_GSLB_NAMESERVERS ELCHI_GSLB_REGIONS ELCHI_GSLB_TLS_SKIP_VERIFY
   export ELCHI_GSLB_TTL ELCHI_GSLB_SYNC_INTERVAL ELCHI_GSLB_TIMEOUT
-  export ELCHI_GSLB_STATIC_RECORDS ELCHI_GSLB_SECRET ELCHI_GSLB_FORWARDERS
+  export ELCHI_GSLB_STATIC_RECORDS ELCHI_GSLB_SECRET ELCHI_GSLB_FORWARDERS ELCHI_GSLB_AUTH_MODE
   export ELCHI_CLUSTER_SOURCES ELCHI_NO_DIRECT_AGENTS
   export ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH
   export ELCHI_NON_INTERACTIVE ELCHI_NO_FIREWALL ELCHI_UPGRADE_OS ELCHI_UPGRADE_MODE ELCHI_DRY_RUN
@@ -1594,14 +1602,7 @@ EOF
     # `"` / spaces round-trip safely through `set -a; . file; set +a`.
     orch_secrets_clear=/tmp/elchi-orch-secrets-$$.env
     umask 077
-    {
-      printf 'ELCHI_BUNDLE_KEY=%s\n' "$(printf '%q' "$bundle_key")"
-      [ -n "${ELCHI_MONGO_PASSWORD:-}" ]   && printf 'ELCHI_MONGO_PASSWORD=%s\n'   "$(printf '%q' "$ELCHI_MONGO_PASSWORD")"
-      [ -n "${ELCHI_MONGO_URI:-}" ]        && printf 'ELCHI_MONGO_URI=%s\n'        "$(printf '%q' "$ELCHI_MONGO_URI")"
-      [ -n "${ELCHI_CLICKHOUSE_URI:-}" ]   && printf 'ELCHI_CLICKHOUSE_URI=%s\n'   "$(printf '%q' "$ELCHI_CLICKHOUSE_URI")"
-      [ -n "${ELCHI_GRAFANA_PASSWORD:-}" ] && printf 'ELCHI_GRAFANA_PASSWORD=%s\n' "$(printf '%q' "$ELCHI_GRAFANA_PASSWORD")"
-      true
-    } > "$orch_secrets_clear"
+    _orchestrate_secrets "$bundle_key" > "$orch_secrets_clear"
     chmod 0600 "$orch_secrets_clear"
 
     # Compose with common.sh's existing EXIT trap (_elchi_exit_trap) so
@@ -1686,14 +1687,14 @@ EOF
   # Everything runs, but somebody may not reach a node, or a mode is not the one
   # that was asked for: not a success. Any
   # command that ends with 3 ends this script with 3, so the file is what
-  # tells upgrade.sh that the installation itself is complete.
+  # tells upgrade.sh that the installation itself is complete, and what is left.
   [ "$fw_rc$auth_rc" = 00 ] || {
-    [ -z "${ELCHI_COMPLETE_FILE:-}" ] || echo complete > "$ELCHI_COMPLETE_FILE"
-    [ "$auth_rc" = 0 ] || log::err "${ELCHI_ENFORCE_LATER} is NOT set to enforce (the nodes are named above)"
-    [ "$fw_rc" = 0 ] || {
-      log::err "not every firewall rule is in place (named above)"
-      log::err "  correct it, then run: sudo bash /opt/elchi-installer/upgrade.sh"
-    }
+    local -a left=()
+    [ "$auth_rc" = 0 ] || left+=("${ELCHI_ENFORCE_LATER} is NOT set to enforce (the nodes are named above)")
+    [ "$fw_rc" = 0 ] || left+=("not every firewall rule is in place (named above)"
+      "  correct it, then run: sudo bash /opt/elchi-installer/upgrade.sh")
+    [ -z "${ELCHI_COMPLETE_FILE:-}" ] || printf '%s\n' complete "${left[@]}" > "$ELCHI_COMPLETE_FILE"
+    local l; for l in "${left[@]}"; do log::err "$l"; done
     exit 3
   }
 }
@@ -1756,6 +1757,16 @@ orchestrate_close_bridge() {
   done
   [[ "$closing" != *bridge_guard* ]] || log::ok "/bridge.* is answered only on each node's loopback listener"
   [[ "$closing" != *metrics_guard* ]] || log::ok "metric queries go to the controller, which asks for a session or an API token"
+}
+
+# _orchestrate_secrets <bundle-key> — the file for --secrets-from: what a
+# remote node is told besides the flags below, credentials and the settings
+# that have no flag.
+_orchestrate_secrets() {
+  local k ELCHI_BUNDLE_KEY=$1
+  for k in ELCHI_BUNDLE_KEY ELCHI_MONGO_PASSWORD ELCHI_MONGO_URI ELCHI_CLICKHOUSE_URI ELCHI_GRAFANA_PASSWORD $SETTINGS_NO_FLAG; do
+    [ -z "${!k:-}" ] || printf '%s=%q\n' "$k" "${!k}"
+  done
 }
 
 # _orchestrate_remote_phase <host> <node-index> <bundle-key> <phase>
@@ -1841,6 +1852,7 @@ _orchestrate_remote_phase() {
     ${ELCHI_GSLB_REGIONS:+--gslb-regions="$ELCHI_GSLB_REGIONS"} \
     ${ELCHI_GSLB_FORWARDERS:+--gslb-forwarders="$ELCHI_GSLB_FORWARDERS"} \
     ${ELCHI_GSLB_STATIC_RECORDS:+--gslb-static-records="$ELCHI_GSLB_STATIC_RECORDS"} \
+    --gslb-auth="$ELCHI_GSLB_AUTH_MODE" \
     --gslb-ttl="$ELCHI_GSLB_TTL" \
     --gslb-sync-interval="$ELCHI_GSLB_SYNC_INTERVAL" \
     --gslb-timeout="$ELCHI_GSLB_TIMEOUT" \

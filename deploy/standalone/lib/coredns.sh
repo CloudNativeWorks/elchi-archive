@@ -88,19 +88,10 @@ coredns::setup() {
   local fname="coredns-elchi-linux-${ELCHI_ARCH}"
   local url="https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-gslb-${tag}/${fname}"
 
-  if [ ! -x "$COREDNS_BIN" ]; then
-    local tmp
-    tmp=$(mktemp -d)
-    retry 3 5 curl -fL --retry 3 --retry-delay 2 --retry-connrefused \
-      --connect-timeout 30 --speed-limit 1024 --speed-time 30 --max-time 600 \
-      -o "${tmp}/coredns" "$url" \
-      || { rm -rf "$tmp"; die "coredns-elchi download failed"; }
-    install -m 0755 -o root -g root "${tmp}/coredns" "${COREDNS_BIN}.new"
-    mv -f "${COREDNS_BIN}.new" "$COREDNS_BIN"
-    rm -rf "$tmp"
-    # CoreDNS binds :53 — needs CAP_NET_BIND_SERVICE when run as non-root.
-    setcap cap_net_bind_service=+ep "$COREDNS_BIN" 2>/dev/null || true
-  fi
+  # Skips the download when the installed one is that release's already.
+  binary::download_and_verify "$url" "${url}.sha256" "$COREDNS_BIN"
+  # CoreDNS binds :53 — needs CAP_NET_BIND_SERVICE when run as non-root.
+  setcap cap_net_bind_service=+ep "$COREDNS_BIN" 2>/dev/null || true
 
   # Fail-fast: verify the binary actually carries the elchi GSLB plugin.
   # Without this check a vanilla coredns binary (or an old tag that
@@ -238,6 +229,8 @@ coredns::render_corefile() {
   if [ "${ELCHI_GSLB_TLS_SKIP_VERIFY:-0}" = "1" ]; then
     tls_skip='        tls_skip_verify'
   fi
+  local signing='' # no line of its own when it is not set: the file stays as it is
+  if [ "${ELCHI_GSLB_AUTH_MODE:-observe}" = enforce ]; then signing=$'\n        require_signing'; fi
 
   local forwarders='8.8.8.8 8.8.4.4'
   if [ -n "${ELCHI_GSLB_FORWARDERS:-}" ]; then
@@ -256,7 +249,7 @@ ${zone}:${ELCHI_PORT_COREDNS} {
         sync_interval ${sync_interval}
         timeout ${timeout}
 ${regions_clause}
-${tls_skip}
+${tls_skip}${signing}
         webhook 0.0.0.0:${ELCHI_PORT_COREDNS_WEBHOOK}
         fallthrough
     }

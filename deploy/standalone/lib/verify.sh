@@ -53,7 +53,8 @@ verify::wait() {
     # not have completed yet on a fresh install; we only warn here.
     if command -v curl >/dev/null 2>&1; then
       local body
-      body=$(curl -sf --connect-timeout 3 --max-time 5 \
+      # Without -f: degraded comes with a 503.
+      body=$(curl -s --connect-timeout 3 --max-time 5 \
         "http://127.0.0.1:${ELCHI_PORT_COREDNS_WEBHOOK}/health" 2>/dev/null || true)
       case "$body" in
         *'"status":"healthy"'*) log::ok "coredns plugin: healthy" ;;

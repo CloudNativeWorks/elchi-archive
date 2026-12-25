@@ -147,6 +147,13 @@ Who may talk to the backend (`--service-auth=`, `--agent-auth=`,
 set as the last step, after every node was seen running this
 version; otherwise the run ends with the mode as it was.
 
+`--gslb-auth=enforce` (default `observe`) is the last step of an update of the
+DNS nodes: CoreDNS then never sends the zone's secret itself and accepts only
+signed calls (`require_signing` in the Corefile). Update every controller and
+CoreDNS first, set it, then change the secret: the old one crossed the network.
+It needs a CoreDNS newer than v0.1.4; with an older one, which would not start,
+the run stops before it changes anything.
+
 ---
 
 ## Default component versions
@@ -478,6 +485,23 @@ curl -fsSL https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main
   `verify::deep_health` on every node and refuses to declare success
   unless every service is `active`. Bypass with `--skip-health-gate`
   only when verify itself is the problem.
+
+### Going back
+
+Go back with this installer and an older `--backend-version`: it leaves the
+certificate alone. An installer from before the installation had a CA of its own
+(`/etc/elchi/tls/elchi-ca.crt`) replaces the certificate with one that CA did not
+sign, and every agent and proxy that checks it loses the connection; an agent in
+that state is mended only on its machine (`elchi-client trust reset`). If you
+have to run such an installer, do one of these first:
+
+- turn the check off for every client and project in the UI, and wait until they
+  have taken it; or
+- keep the certificate: `sudo touch /etc/elchi/tls/.provided` on M1. Back on this
+  installer remove that file, or a new address no longer renews the certificate.
+
+Keep `/etc/elchi/tls/elchi-ca.*` in either case. An older CoreDNS does not start
+with `--gslb-auth=enforce`: set `--gslb-auth=observe` first.
 
 ### Removing variants safely
 

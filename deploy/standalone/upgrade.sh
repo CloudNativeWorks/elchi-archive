@@ -141,6 +141,7 @@ Op-mode:
                                      (see install.sh --help)
   --cluster-sources=<csv>           extra IPs / CIDRs allowed to the cluster
                                      ports (see install.sh --help)
+  --gslb-auth=observe|enforce
   --service-auth= --agent-auth= --proxy-auth=observe|warn|enforce
                                     who may talk to the backend without
                                      identifying itself (default: as it is).
@@ -202,7 +203,7 @@ while [ "$#" -gt 0 ]; do
     --cluster-sources=*)                  NEW_CLUSTER_SOURCES=${1#*=} ;;
     --no-direct-agents)                   NEW_NO_DIRECT_AGENTS=1 ;;
     --firewall|--no-firewall)             FIREWALL_FLAG=$1 ;;
-    --service-auth=*|--agent-auth=*|--proxy-auth=*) AUTH_FLAGS+=("$1") ;;
+    --service-auth=*|--agent-auth=*|--proxy-auth=*|--gslb-auth=*) AUTH_FLAGS+=("$1") ;;
     --upgrade-os)                         UPGRADE_OS=1 ;;
     --no-upgrade-os)                      UPGRADE_OS=0 ;;
     -h|--help)                            print_usage; exit 0 ;;
@@ -454,7 +455,7 @@ log::info "executing:$(invocation::masked "${cmd[@]}")"
 install_rc=0
 complete_file=$(mktemp)
 ELCHI_COMPLETE_FILE=$complete_file "${cmd[@]}" || install_rc=$?
-complete=$(cat "$complete_file"); rm -f "$complete_file"
+complete=$(sed -n 1p "$complete_file"); mapfile -t left < <(sed 1d "$complete_file"); rm -f "$complete_file"
 # 3 with the file written: complete, but a firewall rule was refused or a mode
 # is not set to enforce. The gate
 # and the summary below still have to run; this script ends with the same code.
@@ -730,6 +731,7 @@ upgrade::print_summary
 _final_removed=("${REMOVED_VARIANTS[@]}" "${ORPHAN_VARIANTS[@]}")
 log::info "added: ${ADDED_VARIANTS[*]:-<none>} | kept: ${KEPT_VARIANTS[*]:-<none>} | removed: ${_final_removed[*]:-<none>}"
 if [ "$install_rc" != 0 ]; then
-  log::err "a firewall rule is missing (named by the installer above) — correct it and upgrade again"
+  log::err "the upgrade is complete, but not all that was asked for is in place:"
+  for l in "${left[@]}"; do log::err "$l"; done
   exit "$install_rc"
 fi

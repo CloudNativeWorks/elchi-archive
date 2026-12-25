@@ -55,6 +55,7 @@ installed::read() {
   for key in ZONE ADMIN_EMAIL NAMESERVERS REGIONS TLS_SKIP_VERIFY TTL SYNC_INTERVAL TIMEOUT STATIC_RECORDS FORWARDERS; do
     _topo "ELCHI_GSLB_${key}" "gslb_${key,,}"
   done
+  if grep -qsE '^ *require_signing' "${etc}/config/coredns/Corefile"; then settings::now ELCHI_GSLB_AUTH_MODE enforce; else settings::now ELCHI_GSLB_AUTH_MODE observe; fi
   _topo ELCHI_CORS_ALLOWED_ORIGINS cors_origins
   _topo ELCHI_JWT_ACCESS_TOKEN_DURATION jwt_access_duration; _topo ELCHI_JWT_REFRESH_TOKEN_DURATION jwt_refresh_duration
   # Not set by an installation from before.

@@ -64,6 +64,19 @@ proxies::check() {
   [[ "${ELCHI_OUTBOUND_LOOPBACK_PORTS:-}" =~ ^[0-9,\ ]*$ ]] || { echo "--outbound-loopback-ports: a comma separated list of ports, not '${ELCHI_OUTBOUND_LOOPBACK_PORTS}'" >&2; exit 1; }
   [[ "${ELCHI_TRUSTED_PROXIES:-}" =~ ^(auto|none|[0-9A-Fa-f.:/]+|[,\ ])*$ ]] || { echo "--trusted-proxies: a comma separated list of addresses and networks, auto or none, not '${ELCHI_TRUSTED_PROXIES}'" >&2; exit 1; }
 }
+# gslb::check — --gslb-auth=. A CoreDNS that does not know require_signing (up
+# to v0.1.4) would not start with it.
+gslb::check() {
+  local v=${ELCHI_COREDNS_VERSION#v}
+  case "$ELCHI_GSLB_AUTH_MODE" in
+    observe) return 0 ;;
+    enforce) ;;
+    *) echo "--gslb-auth is '${ELCHI_GSLB_AUTH_MODE}': use observe or enforce" >&2; exit 1 ;;
+  esac
+  [ "${ELCHI_INSTALL_GSLB:-1}" = 1 ] && [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
+  [ "$(printf '%s\n' "$v" 0.1.4 | sort -V | tail -n1)" != 0.1.4 ] \
+    || { echo "--gslb-auth=enforce needs a CoreDNS newer than v0.1.4, this run installs v${v}, which would not start with it: give --coredns-version= too, or --gslb-auth=observe" >&2; exit 1; }
+}
 # proxies::trusted <nodes, comma separated> — the setting, and with auto in it
 # every node: each one's front door serves every controller, and a node may have
 # a public address.
@@ -274,7 +287,7 @@ settings::unyq() { local v=${1//\\\"/\"}; printf '%s' "${v//\\\\/\\}"; }
 SETTINGS_WATCHED="ELCHI_NODES ELCHI_MAIN_ADDRESS ELCHI_PORT ELCHI_MONGO_MODE ELCHI_MONGO_HOSTS ELCHI_MONGO_SCHEME ELCHI_MONGO_DATABASE ELCHI_MONGO_TLS_ENABLED
   ELCHI_MONGO_AUTH_SOURCE ELCHI_MONGO_USERNAME ELCHI_TLS_ENABLED ELCHI_INSTALL_GSLB ELCHI_GSLB_ZONE
   ELCHI_INSTALL_COLLECTOR ELCHI_CLICKHOUSE_MODE ELCHI_CLICKHOUSE_URI ELCHI_CLICKHOUSE_DATABASE ELCHI_VM_MODE ELCHI_VM_ENDPOINT
-  ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH"
+  ELCHI_GSLB_AUTH_MODE ELCHI_SERVICE_AUTH ELCHI_AGENT_AUTH ELCHI_XDS_AUTH"
 settings::changes() {
   local key now new asked mongo=0 same=0 said='' silent=''
   # shellcheck disable=SC2086 # one word per part
@@ -286,7 +299,7 @@ settings::changes() {
     [ "$key" != ELCHI_NODES ] || new=${new// /}
     case "$key" in
       ELCHI_*_AUTH) new=${new:-$now} ;; # not given: as it is (lib/secrets.sh)
-      ELCHI_GSLB_ZONE) [ "${ELCHI_INSTALL_GSLB:-1}" = 1 ] || continue ;;
+      ELCHI_GSLB_*) [ "${ELCHI_INSTALL_GSLB:-1}" = 1 ] || continue ;;
       ELCHI_CLICKHOUSE_*) [ "${ELCHI_INSTALL_COLLECTOR:-1}" = 1 ] || continue ;;
     esac
     [ "$now" != "$new" ] || continue
