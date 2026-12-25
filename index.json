@@ -492,7 +492,7 @@
   "elchi_gslb_releases": [
     {
       "version": "v0.1.5",
-      "date": "2026-12-25T16:17:19Z",
+      "date": "2026-12-25T16:22:48Z",
       "files": [
         {
           "name": "coredns-elchi-linux-amd64",
@@ -500,14 +500,7 @@
           "arch": "linux-amd64",
           "description": "CoreDNS with Elchi GSLB plugin for Linux AMD64",
           "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-gslb-v0.1.5/coredns-elchi-linux-amd64",
-          "sha256": "0019dfc4b32d63c1392aa264aed2253c1e0c2fb09216f8e2cc269bbfb8bb49b5"
-        },
-        {
-          "name": "elchi-gslb-v0.1.5.tar.gz",
-          "type": "source",
-          "description": "Elchi GSLB source code tarball",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-gslb-v0.1.5/elchi-gslb-v0.1.5.tar.gz",
-          "sha256": "0019dfc4b32d63c1392aa264aed2253c1e0c2fb09216f8e2cc269bbfb8bb49b5"
+          "sha256": "414c000ab04084a878e684466c9949e185a713c072b7462ef95fbc406091f3f8"
         }
       ]
     },
