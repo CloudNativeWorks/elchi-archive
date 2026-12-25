@@ -469,21 +469,21 @@
   ],
   "install_script_releases": [
     {
-      "version": "v2026.11.11",
-      "date": "2026-11-11T20:08:59Z",
+      "version": "v2026.12.25",
+      "date": "2026-12-25T16:21:14Z",
       "files": [
         {
           "name": "install.sh",
           "type": "script",
           "description": "Elchi Stack installation script for Ubuntu 24.04",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/install-script-v2026.11.11/install.sh",
-          "sha256": "d2f397515314ee4b2d4a01f6bc8d84e6e48e5a056d6fc66450afca011257b565"
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/install-script-v2026.12.25/install.sh",
+          "sha256": "05100235fe891cce69cec1e9de80160b660bfc4f3c80a4f10a85477ebb912405"
         },
         {
           "name": "uninstall.sh",
           "type": "script",
           "description": "Elchi Stack uninstallation script",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/install-script-v2026.11.11/uninstall.sh",
+          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/install-script-v2026.12.25/uninstall.sh",
           "sha256": "9659252a2bcf878f8b1cbf1ceef33834582c123823cf5ae765318397d2c9670a"
         }
       ]
