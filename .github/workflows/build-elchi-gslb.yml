@@ -32,30 +32,36 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Download Elchi GSLB Files
+      # elchi-gslb is a PRIVATE repo: an unauthenticated curl gets the nine bytes
+      # "Not Found" and calls it a success (v0.1.5 was mirrored like that once).
+      # GH_PAT is the one build-elchi-collector.yml uses; it needs Contents:
+      # Read on elchi-gslb. The source tarball stays in that repo.
+      - name: Download the CoreDNS binary from the private repo
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          VERSION: ${{ github.event.inputs.version }}
         run: |
-          VERSION="${{ github.event.inputs.version }}"
-          REPO="CloudNativeWorks/elchi-gslb"
-          BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
+          set -euo pipefail
+          SRC_REPO="CloudNativeWorks/elchi-gslb"
+          SRC_ASSET="coredns-elchi-linux-amd64-${VERSION}"
 
-          # Create release directory
-          mkdir -p releases/elchi-gslb-${VERSION}
-          cd releases/elchi-gslb-${VERSION}
+          mkdir -p "releases/elchi-gslb-${VERSION}"
+          cd "releases/elchi-gslb-${VERSION}"
 
-          # Download CoreDNS binary (linux-amd64)
-          echo "Downloading coredns-elchi-linux-amd64-${VERSION}..."
-          curl -L -o coredns-elchi-linux-amd64 "${BASE_URL}/coredns-elchi-linux-amd64-${VERSION}"
+          echo "Downloading ${SRC_ASSET} from ${SRC_REPO}@${VERSION}..."
+          gh release download "${VERSION}" --repo "${SRC_REPO}" --pattern "${SRC_ASSET}"
 
-          # Download source tarball
-          echo "Downloading elchi-gslb-${VERSION}.tar.gz..."
-          curl -L -o elchi-gslb-${VERSION}.tar.gz "${BASE_URL}/elchi-gslb-${VERSION}.tar.gz"
+          # The bytes must be the ones GitHub recorded when they were uploaded.
+          want=$(gh release view "${VERSION}" --repo "${SRC_REPO}" --json assets \
+            --jq ".assets[] | select(.name == \"${SRC_ASSET}\") | .digest")
+          case "$want" in sha256:?*) ;; *) echo "no sha256 on record for ${SRC_ASSET}" >&2; exit 1 ;; esac
+          echo "${want#sha256:}  ${SRC_ASSET}" | sha256sum -c -
 
-          # Generate checksums
+          # The name the installer expects (deploy/standalone/lib/coredns.sh)
+          mv "${SRC_ASSET}" coredns-elchi-linux-amd64
           sha256sum coredns-elchi-linux-amd64 > coredns-elchi-linux-amd64.sha256
-          sha256sum elchi-gslb-${VERSION}.tar.gz > elchi-gslb-${VERSION}.tar.gz.sha256
-
-          # Make binary executable
           chmod +x coredns-elchi-linux-amd64
+          ls -la
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v5
@@ -84,7 +90,6 @@ jobs:
 
           # Read checksums
           BINARY_SHA256=$(cat releases/elchi-gslb-${VERSION}/coredns-elchi-linux-amd64.sha256 | cut -d' ' -f1)
-          TARBALL_SHA256=$(cat releases/elchi-gslb-${VERSION}/elchi-gslb-${VERSION}.tar.gz.sha256 | cut -d' ' -f1)
 
           # Create new Elchi GSLB release entry
           cat > temp_elchi_gslb_release.json << EOF
@@ -99,13 +104,6 @@ jobs:
                 "description": "CoreDNS with Elchi GSLB plugin for Linux AMD64",
                 "download_url": "https://github.com/${{ github.repository }}/releases/download/elchi-gslb-${VERSION}/coredns-elchi-linux-amd64",
                 "sha256": "$BINARY_SHA256"
-              },
-              {
-                "name": "elchi-gslb-${VERSION}.tar.gz",
-                "type": "source",
-                "description": "Elchi GSLB source code tarball",
-                "download_url": "https://github.com/${{ github.repository }}/releases/download/elchi-gslb-${VERSION}/elchi-gslb-${VERSION}.tar.gz",
-                "sha256": "$TARBALL_SHA256"
               }
             ]
           }
@@ -152,7 +150,6 @@ jobs:
             ```
           files: |
             releases/elchi-gslb-${{ github.event.inputs.version }}/coredns-elchi-linux-amd64
-            releases/elchi-gslb-${{ github.event.inputs.version }}/elchi-gslb-${{ github.event.inputs.version }}.tar.gz
             releases/elchi-gslb-${{ github.event.inputs.version }}/*.sha256
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
