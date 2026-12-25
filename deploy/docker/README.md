@@ -83,7 +83,7 @@ new and ends with exit code 3.
 DNS nodes: CoreDNS then never sends the zone's secret itself and accepts only
 signed calls (`require_signing` in the Corefile). Update every controller and
 CoreDNS first, set it, then change the secret: the old one crossed the network.
-It needs a CoreDNS newer than v0.1.4; with an older one, which would not start,
+It needs a CoreDNS newer than v0.1.5; with an older one, which would not start,
 the run stops before it changes anything.
 
 The images of other vendors can come from a mirror: `ELCHI_ENVOY_IMAGE`,
@@ -256,7 +256,7 @@ publish in that window can fail and has to be repeated), and connections
 through Envoy (xDS, agents, UI) drop and reconnect.
 
 ```bash
-deploy/docker/upgrade.sh   --ui-version=v1.9.4   # rolling update; the settings stay
+deploy/docker/upgrade.sh   --ui-version=v1.11.0   # rolling update; the settings stay
 deploy/docker/uninstall.sh                  # remove stack, keep data volumes
 deploy/docker/uninstall.sh --purge          # also drop volumes, configs, secrets, state
                                             # and the CA (/etc/elchi.ca)

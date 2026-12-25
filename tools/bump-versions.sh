@@ -22,7 +22,7 @@
 
 BACKEND="v2.1.0-v0.15.0-envoy1.39.4"   # either the backend SEGMENT only, e.g. v1.6.1
                   #   (keeps the current -v0.15.0-envoy1.39.4 tail), or the FULL
-                  #   variant, e.g. v1.10.4-v0.15.0-envoy1.39.4 — needed whenever the
+                  #   variant, e.g. v2.1.0-v0.15.0-envoy1.39.4 — needed whenever the
                   #   go-control-plane core or the default Envoy changes. Standalone's
                   #   elchi- prefix is kept either way.
 UI="v1.11.0"             # UI image, e.g. v1.5.2

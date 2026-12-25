@@ -22,13 +22,13 @@ name: Download Elchi OS
 # in ONE job so they are never round-tripped through upload/download-artifact.
 # GitHub's per-file release asset limit is 2 GB.
 #
-# Trigger: Actions tab → "Download Elchi OS" → Run workflow → version (e.g. v0.2.0).
+# Trigger: Actions tab → "Download Elchi OS" → Run workflow → version (e.g. v0.2.1).
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Elchi OS version to mirror (e.g., v0.2.0)'
+        description: 'Elchi OS version to mirror (e.g., v0.2.1)'
         required: true
         type: string
 

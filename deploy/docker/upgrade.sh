@@ -7,7 +7,7 @@
 # every changed service. So an upgrade is just install.sh re-run with the new
 # --*-version flags.
 #
-#   upgrade.sh --ui-version=v1.9.4 --backend-version=v1.10.4-v0.15.0-envoy1.39.4
+#   upgrade.sh --ui-version=v1.11.0 --backend-version=v2.1.0-v0.15.0-envoy1.39.4
 #
 # The other settings stay as the last run had them (secrets/settings.env; after
 # an installer that did not write them, as the stack runs with them).

@@ -26,7 +26,7 @@
 # elchi-backend — one or more full variant asset tags, comma-separated.
 # Each tag is the release-asset basename; the GitHub release tag is
 # derived per-variant (e.g. elchi-v1.6.20-... → release v1.6.20).
-ELCHI_DEFAULT_BACKEND_VARIANTS="elchi-v1.10.4-v0.15.0-envoy1.39.4"
+ELCHI_DEFAULT_BACKEND_VARIANTS="elchi-v2.1.0-v0.15.0-envoy1.39.4"
 
 # The first elchi-backend release whose controller answers the UI's metric
 # queries (/api/v1/query, /api/v1/query_range) itself, for signed-in callers.
@@ -36,16 +36,16 @@ ELCHI_DEFAULT_BACKEND_VARIANTS="elchi-v1.10.4-v0.15.0-envoy1.39.4"
 ELCHI_METRICS_ROUTE_SINCE="v2.1.0"
 
 # elchi UI bundle (static web assets served by nginx).
-ELCHI_DEFAULT_UI_VERSION="v1.9.4"
+ELCHI_DEFAULT_UI_VERSION="v1.11.0"
 
 # Envoy proxy binary (served from the elchi-archive release mirror).
 ELCHI_DEFAULT_ENVOY_VERSION="v1.39.4"
 
 # CoreDNS build carrying the elchi GSLB plugin.
-ELCHI_DEFAULT_COREDNS_VERSION="v0.1.4"
+ELCHI_DEFAULT_COREDNS_VERSION="v0.1.5"
 
 # elchi-collector — Envoy ALS ingestion service.
-ELCHI_DEFAULT_COLLECTOR_VERSION="v0.2.0"
+ELCHI_DEFAULT_COLLECTOR_VERSION="v0.2.1"
 
 # VictoriaMetrics single-node (the metrics TSDB). Keep the leading "v".
 ELCHI_DEFAULT_VM_VERSION="v1.93.5"
