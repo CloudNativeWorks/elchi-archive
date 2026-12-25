@@ -944,6 +944,30 @@ deploy() {
 }
 
 # ----- health wait + summary ----------------------------------------------
+# tasks_outdated — the services with a task that is still to be replaced. Right
+# after a deploy the old tasks are up and REPLICAS says 1/1, so that alone
+# called an update finished before it had begun. Compared is what the stack file
+# sets (the config's hash is a label): `service inspect` adds defaults to the
+# rest that a task's own spec does not have. Swarm watches a new task for some
+# seconds more and then writes to the service: a deploy in that time fails with
+# "update out of sequence", so a service it still calls updating is not done.
+tasks_outdated() {
+  local ids specs tasks c
+  c='{{json .Image}} {{json .Labels}} {{json .Env}} {{json .Command}} {{json .Args}} {{json .Mounts}}{{end}}'
+  ids=$(docker stack services -q "$STACK_NAME") && [ -n "$ids" ] || return 1
+  # shellcheck disable=SC2086 # one word per service
+  specs=$(docker service inspect --format "S {{.ID}} {{.Spec.Name}} -{{with .UpdateStatus}}{{.State}}{{end}} {{with .Spec.TaskTemplate.ContainerSpec}}$c" $ids) || return 1
+  # shellcheck disable=SC2086
+  tasks=$(docker service ps -q --no-trunc --filter desired-state=running $ids) || return 1
+  [ -n "$tasks" ] || return 0
+  # shellcheck disable=SC2086 # one word per task
+  tasks=$(docker inspect --type task --format "T {{.ServiceID}} {{with .Spec.ContainerSpec}}$c" $tasks) || return 1
+  printf '%s\n%s\n' "$specs" "$tasks" | awk '
+    $1 == "S" { id = $2; name[id] = $3; if ($4 == "-updating" && !seen[id]++) print $3
+                  sub(/^S [^ ]+ [^ ]+ [^ ]+ /, ""); spec[id] = $0; next }
+    { id = $2; sub(/^T [^ ]+ /, ""); if ($0 != spec[id] && !seen[id]++) print name[id] }'
+}
+
 health_wait() {
   log::step "Waiting for services to converge"
   # First-time multi-node deploys pull every image on every node — that can
@@ -955,6 +979,8 @@ health_wait() {
     local lines pending total ready
     lines=$(docker stack services --format '{{.Name}} {{.Replicas}}' "$STACK_NAME" 2>/dev/null) || lines=""
     pending=$(printf '%s\n' "$lines" | awk 'NF{split($2,a,"/"); if (a[1]+0 < a[2]+0 || a[2]+0==0) print $1}')
+    # A list that cannot be read is not a finished update: look again.
+    [ -n "$pending" ] || pending=$(tasks_outdated) || pending="(reading the tasks)"
     # `grep -c .` EXITS 1 when it counts zero, and under `set -e` that killed
     # this loop silently at the exact moment the stack became healthy: pending
     # goes empty on the successful iteration, so the script died one line

@@ -710,16 +710,20 @@ mongodb::_apply_keyfile_perms() {
 #                            oplog catch-up without operator intervention.
 #   * StartLimitInterval / StartLimitBurst — guard against an actually-
 #                            broken instance crash-looping forever; after
-#                            5 failures in 60s systemd gives up so the
+#                            30 starts in 5 minutes systemd gives up so the
 #                            operator gets paged instead of disk fills.
+#                            It counts every start, asked for or not: a round
+#                            of Ubuntu's own updates restarts the service after
+#                            each package (11 times in 3 minutes, measured),
+#                            and 5 a minute left mongod down after one.
 mongodb::write_dropin() {
   install -d -m 0755 /etc/systemd/system/mongod.service.d
   cat > /etc/systemd/system/mongod.service.d/10-elchi.conf.tmp <<'EOF'
 # Managed by elchi-stack installer. DO NOT EDIT BY HAND.
 # Re-rendered on every install.sh; removed by uninstall.sh --purge-mongo.
 [Unit]
-StartLimitIntervalSec=60
-StartLimitBurst=5
+StartLimitIntervalSec=300
+StartLimitBurst=30
 
 [Service]
 Restart=on-failure

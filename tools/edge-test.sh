@@ -546,13 +546,13 @@ IN
 
 # step_keep — a re-run and an upgrade keep every setting the user gave, in all
 # four installers. The installer's own code runs, up to what it renders.
-since(){ # one line each, an empty one too
+metrics_since(){ # one line each, an empty one too
   sed -n 's/^ELCHI_METRICS_ROUTE_SINCE="\(.*\)"$/\1/p' "$SRC/deploy/standalone/lib/versions.sh"; sed -n 's/^ELCHI_METRICS_ROUTE_SINCE="\(.*\)"$/\1/p' "$SRC/deploy/docker/versions.env"
   local tpl=$HELM_DIR/charts/elchi-stack/templates/_helpers.tpl; [[ ! -f $tpl ]] || sed -n '/define "elchi-stack.metricsRouteSince"/{n;s/^{{- end.*//;p;}' "$tpl"
 }
 step_keep(){
   echo "== keep: settings over a re-run and an upgrade =="
-  is "both installers, and the chart if it is there, name one release for the metric queries" "1 1" "$(since | sort -u | wc -l | tr -d ' ') $(since | sort -u | grep -cE '^v[0-9]+\.[0-9]+\.[0-9]+$')"
+  is "both installers, and the chart if it is there, name one release for the metric queries" "1 1" "$(metrics_since | sort -u | wc -l | tr -d ' ') $(metrics_since | sort -u | grep -cE '^v[0-9]+\.[0-9]+\.[0-9]+$')"
   is "keep: both installers have the same settings.sh" "" "$(diff "$SRC/deploy/standalone/lib/settings.sh" "$SRC/deploy/docker/lib/settings.sh" || true)"
   envoy_box "$ENVOY" --tmpfs /small:size=32k
   keep_files; keep_standalone; keep_swarm; keep_rotation; keep_kind; keep_helm
@@ -952,6 +952,21 @@ mkdir -p /opt/elchi/bin; printf '#!/bin/sh\necho dns.elchi\n' > /opt/elchi/bin/c
   ELCHI_INSTALL_GSLB=1 ELCHI_COREDNS_VERSION=v0.1.5 ELCHI_ARCH=amd64; coredns::setup ) >/dev/null 2>&1 || true
 yes "another CoreDNS version replaces the installed one" [ "$(grep -c '/elchi-gslb-v0.1.5/coredns-elchi-linux-amd64 .*\.sha256 /opt/elchi/bin/coredns-elchi$' /t/dl 2>/dev/null)" = 1 ]
 
+# a deploy is finished when the new tasks are up, not while the old ones still are
+for s in "old,- a" "new,-updating a" "new,-completed " "new,- "; do
+  got=$(NOW=${s%% *} bash -c 'eval "$(sed -n "/^tasks_outdated()/,/^}/p" docker/install.sh)"; STACK_NAME=x
+docker(){ case "$1 $2" in "stack services") echo i1 ;; "service inspect") echo "S i1 a ${NOW#*,} new" ;; "service ps") echo t1 ;; "inspect --type") echo "T i1 ${NOW%,*}" ;; esac; }; tasks_outdated' 2>&1)
+  yes "a service with a task that is ${s%% *} is $([ -n "${s#* }" ] && echo "still being updated" || echo done)" [ "$got" = "${s#* }" ]
+done
+
+# the system's own updates restart a service after each package, 11 times in 3
+# minutes measured: at 5 a minute systemd left mongod down. A service that
+# crashes at once must still reach the limit.
+for f in mongodb clickhouse; do
+  read -r every most wait < <(sed -nE 's/^(StartLimitIntervalSec|StartLimitBurst|RestartSec)=([0-9]+)s?$/\2/p' standalone/lib/$f.sh | paste -sd' ' -)
+  yes "$f outlives a round of system updates, a crash loop still ends" [ "$((most >= 20)) $((most * (wait + 1) < every))" = "1 1" ]
+done
+
 # what the DNS node says of itself reaches the operator (curl -f drops the body of a 503)
 for s in healthy degraded; do
   got=$(S=$s bash -c 'eval "$(sed -n "/^  # GSLB CoreDNS plugin webhook/,/^  fi/p" standalone/lib/verify.sh | sed "1i gslb(){" ; echo "}")"
@@ -966,7 +981,7 @@ BODY
 )
 IN
 ) || out+=$'\n'"stopped"
-  same "keep, files" "$out" 30
+  same "keep, files" "$out" 36
 }
 # A rotation of the JWT secret, the backend's elchi-reencrypt being a stub that
 # tells what it was given: RC is its exit code.

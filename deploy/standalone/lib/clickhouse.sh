@@ -609,8 +609,9 @@ clickhouse::write_dropin() {
 # Managed by elchi-stack installer. DO NOT EDIT BY HAND.
 # Re-rendered on every install.sh; removed by uninstall.sh --purge-clickhouse.
 [Unit]
-StartLimitIntervalSec=60
-StartLimitBurst=5
+# not less: the system's own updates restart it many times (lib/mongodb.sh)
+StartLimitIntervalSec=300
+StartLimitBurst=30
 
 [Service]
 Restart=on-failure
