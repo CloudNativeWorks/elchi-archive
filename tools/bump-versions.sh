@@ -173,7 +173,7 @@ while IFS= read -r f; do
       # (?![\d]|-v\d): a plain version must end there — v1.7.6 is neither
       # v1.7.60 nor the head of a backend variant (v1.7.6-v0.14.0-envoy…), which
       # a UI bump used to turn into a variant that was never built.
-      s/(?<!elchi-client-)(?<!elchi-shield-)(?<!elchi-os-)\Q$o\E(?![\d]|-v\d)/$n/g;
+      s/(?<!elchi-client-)(?<!elchi-shield-)(?<!elchi-os-)(?<!METRICS_ROUTE_SINCE=")\Q$o\E(?![\d]|-v\d)/$n/g;
     }
     if (length $ENV{CLIENT_TAG}) {
       s{releases/download/elchi-client-v\d+\.\d+\.\d+/}{releases/download/$ENV{CLIENT_TAG}/}g;
