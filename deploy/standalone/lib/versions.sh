@@ -33,7 +33,7 @@ ELCHI_DEFAULT_BACKEND_VARIANTS="elchi-v1.10.4-v0.15.0-envoy1.39.4"
 # v2.0.7 is the last one without. For an older backend the two paths stay where
 # they were: at VictoriaMetrics, which answers everybody who reaches the port.
 # deploy/docker/versions.env and elchi-helm have the same value.
-ELCHI_METRICS_ROUTE_SINCE="v2.0.8"
+ELCHI_METRICS_ROUTE_SINCE="v2.1.0"
 
 # elchi UI bundle (static web assets served by nginx).
 ELCHI_DEFAULT_UI_VERSION="v1.9.4"
