@@ -151,7 +151,7 @@ version; otherwise the run ends with the mode as it was.
 DNS nodes: CoreDNS then never sends the zone's secret itself and accepts only
 signed calls (`require_signing` in the Corefile). Update every controller and
 CoreDNS first, set it, then change the secret: the old one crossed the network.
-It needs a CoreDNS newer than v0.1.5; with an older one, which would not start,
+It needs a CoreDNS newer than 0.1.4; with an older one, which would not start,
 the run stops before it changes anything.
 
 ---

@@ -65,7 +65,7 @@ proxies::check() {
   [[ "${ELCHI_TRUSTED_PROXIES:-}" =~ ^(auto|none|[0-9A-Fa-f.:/]+|[,\ ])*$ ]] || { echo "--trusted-proxies: a comma separated list of addresses and networks, auto or none, not '${ELCHI_TRUSTED_PROXIES}'" >&2; exit 1; }
 }
 # gslb::check — --gslb-auth=. A CoreDNS that does not know require_signing (up
-# to v0.1.5) would not start with it.
+# to 0.1.4) would not start with it.
 gslb::check() {
   local v=${ELCHI_COREDNS_VERSION#v}
   case "$ELCHI_GSLB_AUTH_MODE" in
@@ -75,7 +75,7 @@ gslb::check() {
   esac
   [ "${ELCHI_INSTALL_GSLB:-1}" = 1 ] && [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
   [ "$(printf '%s\n' "$v" 0.1.4 | sort -V | tail -n1)" != 0.1.4 ] \
-    || { echo "--gslb-auth=enforce needs a CoreDNS newer than v0.1.5, this run installs v${v}, which would not start with it: give --coredns-version= too, or --gslb-auth=observe" >&2; exit 1; }
+    || { echo "--gslb-auth=enforce needs a CoreDNS newer than 0.1.4, this run installs v${v}, which would not start with it: give --coredns-version= too, or --gslb-auth=observe" >&2; exit 1; }
 }
 # proxies::trusted <nodes, comma separated> — the setting, and with auto in it
 # every node: each one's front door serves every controller, and a node may have

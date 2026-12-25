@@ -227,7 +227,7 @@ jobs:
 
   # The index is committed with GITHUB_TOKEN, whose pushes trigger no other
   # workflow: deploy-pages.yml never ran and archive.elchi.io kept serving
-  # the old index (2026-12-03, v0.2.1 / extproc v1.3.0). Publish it here,
+  # the old index (2026-12-03, v0.2.0 / extproc v1.3.0). Publish it here,
   # as the other build-* workflows do (checked, signed, deployed).
   deploy:
     needs: publish

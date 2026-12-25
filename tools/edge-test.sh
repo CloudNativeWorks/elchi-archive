@@ -695,7 +695,7 @@ yes "a change that was asked for is said" [ "$(sed -n '/^CHANGE/,/^[^ C]/p' /t/l
 yes "a flag of the run wins, an empty one goes back to the default" [ "$(grep -E '^ELCHI_(HOSTNAMES|PORT|INSTALL_GSLB|ENABLE_DEMO|LOG_LEVEL)=' /t/state.5 | sort | paste -sd, -) $(grep AGENT_AUTH /t/config.5)" = 'ELCHI_ENABLE_DEMO=false,ELCHI_HOSTNAMES=,ELCHI_INSTALL_GSLB=1,ELCHI_LOG_LEVEL=debug,ELCHI_PORT=443 ELCHI_AGENT_AUTH: "enforce"' ]
 # --gslb-auth=, with a CoreDNS that knows it
 core=/etc/elchi/config/coredns/Corefile; signs(){ grep -c '^        require_signing$' $core || true; }
-cp $core /t/core; stops "--gslb-auth=enforce with a CoreDNS that would not start is refused" 'needs a CoreDNS newer than v0.1.5' --gslb-auth=enforce --coredns-version=v0.1.5
+cp $core /t/core; stops "--gslb-auth=enforce with a CoreDNS that would not start is refused" 'needs a CoreDNS newer than 0.1.4' --gslb-auth=enforce --coredns-version=0.1.4
 stops "a mode it does not have, too" "use observe or enforce" --gslb-auth=warn
 yes "without it the Corefile has no line for it" [ "$(signs) $(grep -c '^$' $core)" = "0 $(( $(grep -c '^$' /t/core) ))" ]
 run --backend-version="$V" --coredns-version=v0.1.5 --gslb-auth=enforce; got=$(signs); run --backend-version="$V" --coredns-version=v0.1.5
@@ -830,7 +830,7 @@ yes "it is that address" grep -q 'url: "*http://vm.example.com:8428"*$' /t/ds
 
 # --gslb-auth=
 core=/etc/elchi/config/Corefile; signs(){ grep -c '^        require_signing$' $core || true; }
-stops "--gslb-auth=enforce with a CoreDNS that would not start is refused" 'needs a CoreDNS newer than v0.1.5' --gslb-auth=enforce --coredns-version=v0.1.5
+stops "--gslb-auth=enforce with a CoreDNS that would not start is refused" 'needs a CoreDNS newer than 0.1.4' --gslb-auth=enforce --coredns-version=0.1.4
 got=$(signs); run --backend-version="$1" --coredns-version=v0.1.5 --gslb-auth=enforce; got+=$(signs); run --backend-version="$1" --coredns-version=v0.1.5
 yes "--gslb-auth=enforce is in the Corefile, after a re-run too" [ "$got$(signs)" = 011 ]
 rm /etc/elchi/secrets/settings.env; run --backend-version="$1" --coredns-version=v0.1.5 --nodes=h1,h2 --placement-m1=; yes "and is read back from it" [ "$(signs)$(grep -c '^ELCHI_GSLB_AUTH_MODE=enforce$' /t/state)" = 11 ]
