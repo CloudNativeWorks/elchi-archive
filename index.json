@@ -536,7 +536,7 @@
           "type": "binary",
           "arch": "linux-amd64",
           "description": "elchi-collector \u2014 Envoy ALS ingestion service \u2014 for Linux AMD64",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-collector-v0.3.0/elchi-collector-linux-amd64",
+          "download_url": "https://download.elchi.io/collector/0.3.0/elchi-collector-linux-amd64",
           "sha256": "5d3f784fc5bfa7af558edeed8569581a80d0e2a63add7f8f1665363a43cb8953"
         }
       ]
