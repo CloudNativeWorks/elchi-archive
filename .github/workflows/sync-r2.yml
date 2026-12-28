@@ -4,12 +4,13 @@ name: Sync downloads to R2
 # https://download.elchi.io (the R2 bucket elchi-downloads), and points
 # index.json at it. Releases older than the first run keep their GitHub address.
 #
-# It also copies the get.sh of deploy/{standalone,docker,client}, the scripts
-# the install commands on the download page and in the docs start with.
+# It also copies what the install commands need: the get.sh scripts, the
+# standalone and Docker installer (deploy/) as a package, and the third-party
+# programs the standalone installer downloads.
 #
-# It runs after every workflow that publishes a release, when a get.sh or the
-# sync itself changes, once a day for what a run missed, and by hand. Only what is missing is copied. The release itself
-# never waits for this: it is published with its GitHub address first, and a
+# It runs after every workflow that publishes a release, when the installer or
+# the sync itself changes, once a day for what a run missed, and by hand. Only
+# what is missing is copied. The release itself never waits for this: it is published with its GitHub address first, and a
 # copy that fails leaves that address in place and turns THIS run red. Running
 # it again finishes the copy.
 #
@@ -23,7 +24,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'deploy/*/get.sh'
+      - 'deploy/**'
       - 'tools/r2-sync.py'
       - '.github/workflows/sync-r2.yml'
   workflow_run:
@@ -100,11 +101,11 @@ jobs:
         with:
           ref: main
 
-      # First, and on its own: it takes seconds, and a release that fails below
+      # First, and on its own: it is quick, and a release that fails below
       # does not hold it back.
-      - name: Copy the get.sh scripts
+      - name: Copy the installers and the get.sh scripts
         id: scripts
-        timeout-minutes: 15
+        timeout-minutes: 30
         continue-on-error: true
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}

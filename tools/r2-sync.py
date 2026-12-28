@@ -10,11 +10,15 @@ Usage:
   r2-sync.py sync [--key LIST] [--version V] [--full-verify] [--done FILE]
       Without --version: of every list, the newest version and the one
       published last (a new patch of an older line is not the newest by
-      number). Writes the releases that are complete and proven to FILE.
+      number), and the versions the standalone installer installs by default
+      (PINNED). Writes the releases that are complete and proven to FILE.
       Exit 1 when any release failed; the others are still finished.
   r2-sync.py scripts
-      Copy the install commands' get.sh of this checkout (SCRIPTS). They are
-      not versioned: the newest one replaces the one before.
+      Copy what the install commands need, from this checkout: the third-party
+      programs of the standalone installer (THIRD_PARTY), the installer itself
+      (deploy/standalone and deploy/docker as one package; installer/latest
+      names the current one) and the get.sh scripts (SCRIPTS), which are not
+      versioned: the newest one replaces the one before.
   r2-sync.py switch --done FILE
       Point index.json's download_url at the public address for the releases
       in FILE.
@@ -38,13 +42,16 @@ sync and scripts). For tests: R2_ENDPOINT, R2_BUCKET, R2_PUBLIC_URL, ELCHI_KEY_U
 R2_RETRY_WAIT. Needs aws (CLI v2), curl and gpg.
 """
 import argparse
+import gzip
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 from pathlib import Path
@@ -85,6 +92,27 @@ MUTABLE = {
 }
 # The bootstrap scripts customers pipe to bash: name in the bucket -> file here.
 SCRIPTS = {f"{d}/get.sh": f"deploy/{d}/get.sh" for d in ("standalone", "docker", "client")}
+INSTALLER_DIRS = ("deploy/standalone", "deploy/docker")
+# The standalone installer's default versions, and the lists they are in.
+VERSIONS = "deploy/standalone/lib/versions.sh"
+PINNED = {
+    "releases": "ELCHI_DEFAULT_ENVOY_VERSION",
+    "ui_releases": "ELCHI_DEFAULT_UI_VERSION",
+    "backend_releases": "ELCHI_DEFAULT_BACKEND_VARIANTS",
+    "elchi_gslb_releases": "ELCHI_DEFAULT_COREDNS_VERSION",
+    "elchi_collector_releases": "ELCHI_DEFAULT_COLLECTOR_VERSION",
+}
+# Other projects' releases the installer needs: version setting, folder, the
+# release's address, its file, the file with its checksums. binary::mirror
+# (deploy/standalone/lib/binary.sh) knows the same folders.
+THIRD_PARTY = (
+    ("ELCHI_DEFAULT_VM_VERSION", "third-party/victoriametrics",
+     "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v{v}",
+     "victoria-metrics-linux-amd64-v{v}.tar.gz", "victoria-metrics-linux-amd64-v{v}_checksums.txt"),
+    ("ELCHI_DEFAULT_OTEL_VERSION", "third-party/otelcol-contrib",
+     "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v{v}",
+     "otelcol-contrib_{v}_linux_amd64.tar.gz", "opentelemetry-collector-releases_checksums.txt"),
+)
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 MUTABLE_CACHE = "public, max-age=300"
 RANGE = 1024 * 1024
@@ -370,6 +398,25 @@ def pick(entries, version):
     return [newest] if latest is newest else [newest, latest]
 
 
+def default_version(name):
+    m = re.search(rf'(?m)^{name}="([^"]+)"', Path(VERSIONS).read_text())
+    if not m:
+        raise Problem(f"{VERSIONS} has no {name}")
+    return m[1]
+
+
+def pinned(key, entries):
+    """The entries of the versions the standalone installer installs by default."""
+    if key not in PINNED:
+        return []
+    value = default_version(PINNED[key])
+    # A backend variant (elchi-v2.1.0-v0.15.0-envoy1.39.4) is a file of release v2.1.0.
+    want = set(re.findall(r"elchi-(v\d+\.\d+\.\d+)-", value)) if key == "backend_releases" else {value}
+    for v in sorted(want - {e.get("version") for e in entries}):
+        print(f"::warning::{VERSIONS} installs {v}, which {key} in index.json does not have", flush=True)
+    return [e for e in entries if e.get("version") in want]
+
+
 def error(text):
     print(f"::error::r2-sync: {text}", flush=True)
 
@@ -383,10 +430,86 @@ def secrets_missing():
     return True
 
 
+def put(f, source, tmp):
+    """Upload and prove one file, unless the bucket has it. A published file
+    with other content is replaced only when it is a mutable one."""
+    if f["key"] in list_bucket(f["key"]):
+        if stored_sha(f["key"], tmp) == f["sha256"]:
+            print(f"{f['key']} is up to date", flush=True)
+            return
+        if not f["mutable"]:
+            raise Problem(f"{f['key']} is published with OTHER content; a published file is never replaced")
+    upload(source, f)
+    verify(f, tmp)
+    print(f"{f['key']} uploaded and verified", flush=True)
+
+
+def put_text(key, text, tmp, mutable):
+    path = Path(tmp) / "text"
+    path.write_text(text)
+    put({"key": key, "sha256": sha256(path), "mutable": mutable, "text": True}, path, tmp)
+
+
+def third_party(setting, folder, base, name, sums, tmp):
+    v = default_version(setting).lstrip("v")
+    base, name = base.format(v=v), name.format(v=v)
+    key = f"{folder}/{v}/{name}"
+    # The checksum goes last: with it, the file was proven.
+    if key + ".sha256" in list_bucket(key):
+        print(f"{key} is up to date", flush=True)
+        return
+    fetch(f"{base}/{sums.format(v=v)}", Path(tmp) / "sums", 120)
+    found = re.findall(rf"(?m)^([0-9a-f]{{64}}) [ *]{re.escape(name)}$", (Path(tmp) / "sums").read_text())
+    if len(found) != 1:
+        raise Problem(f"{base}/{sums.format(v=v)} has no checksum for {name}")
+    path = Path(tmp) / "file"
+    fetch(f"{base}/{name}", path)
+    if sha256(path) != found[0]:
+        raise Problem(f"{base}/{name} does not have its published checksum")
+    put({"key": key, "sha256": found[0], "mutable": False, "text": False}, path, tmp)
+    put_text(key + ".sha256", f"{found[0]}  {name}\n", tmp, mutable=False)
+
+
+def installer_package():
+    """The committed installer files as a .tar.gz; the same files give the same bytes."""
+    r = run(["git", "ls-files", "-s", "-z", *INSTALLER_DIRS], 60)
+    names = [x for x in r.stdout.decode().split("\0") if x]
+    if r.returncode or not names:
+        raise Problem(f"cannot list the installer's files: {last_line(r.stderr)}")
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        for line in sorted(names, key=lambda x: x.split("\t", 1)[1]):
+            meta, name = line.split("\t", 1)
+            mode = meta.split()[0]
+            if mode not in ("100644", "100755"):
+                raise Problem(f"{name} is not a plain file (mode {mode})")
+            data = Path(name).read_bytes()
+            info = tarfile.TarInfo(f"elchi-archive/{name}")
+            info.size, info.mode = len(data), int(mode[-3:], 8)
+            tar.addfile(info, io.BytesIO(data))
+    return gzip.compress(raw.getvalue(), mtime=0)
+
+
+def installer(tmp):
+    path = Path(tmp) / "installer"
+    path.write_bytes(installer_package())
+    digest = sha256(path)
+    name = f"elchi-installer-{digest[:16]}.tar.gz"
+    put({"key": f"installer/{name}", "sha256": digest, "mutable": False, "text": False}, path, tmp)
+    put_text("installer/latest", f"{digest}  {name}\n", tmp, mutable=True)
+
+
 def cmd_scripts(_args):
     if secrets_missing():
         return 1
     failed = 0
+    for what, copy in [(x[1], lambda tmp, x=x: third_party(*x, tmp)) for x in THIRD_PARTY] + [("installer", installer)]:
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                copy(tmp)
+        except (Problem, OSError) as e:
+            error(f"{what}: {e}")
+            failed += 1
     for key, source in SCRIPTS.items():
         try:
             r = run(["bash", "-n", source], 60)
@@ -394,12 +517,7 @@ def cmd_scripts(_args):
                 raise Problem(f"{source} is not a usable script: {last_line(r.stderr)}")
             f = {"key": key, "sha256": sha256(source), "mutable": True, "text": True}
             with tempfile.TemporaryDirectory() as tmp:
-                if key in list_bucket(key) and stored_sha(key, tmp) == f["sha256"]:
-                    print(f"{key} is up to date", flush=True)
-                    continue
-                upload(source, f)
-                verify(f, tmp)
-                print(f"{key} uploaded and verified", flush=True)
+                put(f, source, tmp)
         except (Problem, OSError) as e:
             error(f"{key}: {e}")
             failed += 1
@@ -427,6 +545,12 @@ def cmd_sync(args):
             failed.append(key)
             continue
         picked = pick(entries, args.version)
+        if not args.version:
+            try:
+                picked += [e for e in pinned(key, entries) if e not in picked]
+            except (Problem, OSError) as e:
+                error(f"{key}: {e}")
+                failed.append(key)
         if not picked:
             error(f"{key} has no version {args.version}")
             failed.append(key)

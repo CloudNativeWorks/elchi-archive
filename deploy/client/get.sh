@@ -132,6 +132,16 @@ verify_sha256() {
 }
 verify_sha256
 
+# The installer names the GitHub release for the agent's and the WAF's binaries.
+# A release the index has on download.elchi.io is complete there, with the
+# same files: take them, and the release index, from our own hosts.
+case "$URL" in
+  https://download.elchi.io/*)
+    sed -e "s|^MIRROR_BASE_URL=\"https://github.com/.*\"\$|MIRROR_BASE_URL=\"${URL%/*}\"|" \
+        -e "s|^ELCHI_ARCHIVE_INDEX_URL=\"\${ELCHI_ARCHIVE_INDEX_URL:-\$ELCHI_ARCHIVE_INDEX_DEFAULT}\"\$|ELCHI_ARCHIVE_INDEX_URL=\"\${ELCHI_ARCHIVE_INDEX_URL:-https://archive.elchi.io/index.json}\"|" \
+        "$SCRIPT" > "${SCRIPT}.new" && [ -s "${SCRIPT}.new" ] && mv -f "${SCRIPT}.new" "$SCRIPT" ;;
+esac
+
 # ---- 4. run -------------------------------------------------------------------
 chmod +x "$SCRIPT"
 printf '[INFO] running the installer\n\n'

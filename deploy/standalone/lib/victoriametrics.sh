@@ -48,11 +48,14 @@ victoriametrics::setup() {
 
   if [ ! -x "$VM_BIN" ]; then
     local url="https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v${v}/victoria-metrics-linux-${ELCHI_ARCH}-v${v}.tar.gz"
+    url=$(binary::mirror "$url")
     local tmp
     tmp=$(mktemp -d)
     log::info "downloading VictoriaMetrics ${v}"
     retry 3 5 curl -fL --retry 3 --retry-delay 2 -o "${tmp}/vm.tar.gz" "$url" \
-      || { rm -rf "$tmp"; die "VictoriaMetrics download failed"; }
+      || { rm -rf "$tmp"; die "VictoriaMetrics download failed: $url"; }
+    binary::check_mirrored "$url" "${tmp}/vm.tar.gz" \
+      || { rm -rf "$tmp"; die "sha256 mismatch: $url"; }
     tar -xzf "${tmp}/vm.tar.gz" -C "$tmp" || { rm -rf "$tmp"; die "VM tarball extract failed"; }
     install -m 0755 -o root -g root "${tmp}/victoria-metrics-prod" "${VM_BIN}.new"
     mv -f "${VM_BIN}.new" "$VM_BIN"

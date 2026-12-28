@@ -13,21 +13,20 @@
 # binary::mirror <github-release-url> — the address to download from:
 # https://download.elchi.io when it has that version (the newest releases and
 # all later ones, tools/r2-sync.py), else the GitHub address as it is (older
-# versions, addresses that are not elchi-archive's).
+# versions, addresses that are not copied there).
 binary::mirror() {
-  local url=$1 path tag asset
-  local archive=https://github.com/CloudNativeWorks/elchi-archive/releases/download/
-  case "$url" in
-    "$archive"*) ;;
-    *) printf '%s' "$url"; return 0 ;;
-  esac
-  path=${url#"$archive"}; tag=${path%%/*}; asset=${path#*/}
-  case "$tag" in
-    elchi-backend-v*)   path=backend/${tag#elchi-backend-v} ;;
-    elchi-ui-v*)        path=ui/${tag#elchi-ui-v} ;;
-    elchi-collector-v*) path=collector/${tag#elchi-collector-v} ;;
-    elchi-gslb-v*)      path=gslb/${tag#elchi-gslb-v} ;;
-    v[0-9]*)            path=envoy/${tag#v} ;;
+  local url=$1 path repo tag asset
+  path=${url#https://github.com/}
+  repo=${path%%/releases/download/*}
+  path=${path#*/releases/download/}; tag=${path%%/*}; asset=${path#*/}
+  case "${repo}:${tag}" in
+    CloudNativeWorks/elchi-archive:elchi-backend-v*)   path=backend/${tag#elchi-backend-v} ;;
+    CloudNativeWorks/elchi-archive:elchi-ui-v*)        path=ui/${tag#elchi-ui-v} ;;
+    CloudNativeWorks/elchi-archive:elchi-collector-v*) path=collector/${tag#elchi-collector-v} ;;
+    CloudNativeWorks/elchi-archive:elchi-gslb-v*)      path=gslb/${tag#elchi-gslb-v} ;;
+    CloudNativeWorks/elchi-archive:v[0-9]*)            path=envoy/${tag#v} ;;
+    VictoriaMetrics/VictoriaMetrics:v[0-9]*)           path=third-party/victoriametrics/${tag#v} ;;
+    open-telemetry/opentelemetry-collector-releases:v[0-9]*) path=third-party/otelcol-contrib/${tag#v} ;;
     *) printf '%s' "$url"; return 0 ;;
   esac
   # The checksum is uploaded after its file: with it, the file is there.
@@ -36,6 +35,16 @@ binary::mirror() {
     url=https://download.elchi.io/${path}/${asset}
   fi
   printf '%s' "$url"
+}
+
+# binary::check_mirrored <url> <file> — the file has the checksum beside it on
+# download.elchi.io. An address elsewhere has none there and is not checked.
+binary::check_mirrored() {
+  local url=$1 file=$2 want have
+  case "$url" in https://download.elchi.io/*) ;; *) return 0 ;; esac
+  want=$(retry 3 5 curl -fsSL --connect-timeout 15 --max-time 60 "${url}.sha256" | awk 'NR==1{print $1}') || want=""
+  have=$(sha256sum "$file" | awk '{print $1}')
+  [ -n "$want" ] && [ "$want" = "$have" ]
 }
 
 # binary::download_and_verify <url> <sha256-url> <dest>

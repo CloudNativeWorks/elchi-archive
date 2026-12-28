@@ -17,13 +17,14 @@
 #         --envoy-version=v1.39.4
 #
 # What this script does:
-#   1. Downloads the elchi-archive `main` branch as a tarball from
-#      GitHub's codeload endpoint (no auth, no rate limit for public repos).
+#   1. Downloads the installer package of the elchi-archive `main` branch from
+#      download.elchi.io and checks its sha256.
 #   2. Extracts it to a tempdir.
 #   3. exec's deploy/standalone/install.sh with all the args forwarded.
 #
 # To pin to a specific commit (e.g. for reproducible runs), set
-# ELCHI_REF=<sha-or-branch-or-tag> before invoking. Default: main.
+# ELCHI_REF=<sha-or-branch-or-tag> before invoking (fetched from GitHub).
+# Default: main.
 
 set -Eeuo pipefail
 
@@ -107,16 +108,35 @@ _ensure_extract_tools() {
   command -v gzip >/dev/null 2>&1 || { printf '[ERR] gzip still missing after install attempt\n' >&2; exit 1; }
 }
 
+# fetch_payload <file> — the installer package from download.elchi.io
+# (installer/latest names the current one and its sha256). Another ref or
+# repository, or a package that cannot be reached, comes from GitHub.
+fetch_payload() {
+  local out=$1 base=https://download.elchi.io/installer want="" name="" have
+  if [ "${ELCHI_REPO}@${ELCHI_REF}" = "CloudNativeWorks/elchi-archive@main" ]; then
+    read -r want name < <(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 60 "${base}/latest") || true
+    if [[ "$want" =~ ^[0-9a-f]{64}$ && "$name" =~ ^elchi-installer-[0-9a-f]+\.tar\.gz$ ]] \
+      && curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 -o "$out" "${base}/${name}"; then
+      have=$( { sha256sum "$out" 2>/dev/null || shasum -a 256 "$out"; } | cut -d' ' -f1)
+      [ "$have" = "$want" ] && return 0
+      printf '[ERR] checksum mismatch for %s\n' "${base}/${name}" >&2
+      exit 1
+    fi
+    printf '[WARN] the installer is not reachable at %s, trying GitHub\n' "$base" >&2
+  fi
+  curl -fL --retry 3 --retry-delay 2 -o "$out" "$URL" \
+    || { printf '[ERR] failed to fetch %s\n' "$URL" >&2; exit 1; }
+}
+
 printf '[INFO] downloading installer payload (%s @ %s)\n' "$ELCHI_REPO" "$ELCHI_REF"
-curl -fL --retry 3 --retry-delay 2 -o "${WORKDIR}/repo.tar.gz" "$URL" \
-  || { printf '[ERR] failed to fetch %s\n' "$URL" >&2; exit 1; }
+fetch_payload "${WORKDIR}/repo.tar.gz"
 
 _ensure_extract_tools
 
 printf '[INFO] extracting\n'
 tar -xzf "${WORKDIR}/repo.tar.gz" -C "$WORKDIR"
 
-# GitHub codeload extracts into <repo-name>-<ref>/. Find it with a pure
+# The archive has one top directory (GitHub's: <repo-name>-<ref>/). Find it with a pure
 # bash glob rather than `find` — minimal RHEL/Alma/Rocky images that
 # dropped tar also can't be assumed to ship findutils, and this script
 # must stay runnable before install.sh's toolchain bootstrap.

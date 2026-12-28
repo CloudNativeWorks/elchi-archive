@@ -42,6 +42,8 @@ ui::install() {
       log::info "downloading UI bundle ${v}"
       retry 3 5 curl -fL --retry 3 --retry-delay 2 -o "${tmp}/elchi-dist.tar.gz" "$url" \
         || { rm -rf "$tmp"; die "UI bundle download failed: $url"; }
+      binary::check_mirrored "$url" "${tmp}/elchi-dist.tar.gz" \
+        || { rm -rf "$tmp"; die "sha256 mismatch: $url"; }
       # Persist for next rerun + bundle::build pickup.
       install -m 0644 "${tmp}/elchi-dist.tar.gz" "$cache_file"
     fi

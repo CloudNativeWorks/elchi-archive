@@ -13,7 +13,8 @@
 #   curl -fsSL .../deploy/docker/get.sh | sudo bash -s -- \
 #     --main-address=10.0.0.5 --offline=/root/elchi-images.tar
 #
-# Pin a commit with ELCHI_REF=<sha-or-branch-or-tag> (default: main).
+# Pin a commit with ELCHI_REF=<sha-or-branch-or-tag> (default: main; another
+# ref is fetched from GitHub).
 
 set -Eeuo pipefail
 
@@ -94,9 +95,28 @@ _ensure_docker() {
 _ensure_tools
 _ensure_docker
 
+# fetch_payload <file> — the installer package from download.elchi.io
+# (installer/latest names the current one and its sha256). Another ref or
+# repository, or a package that cannot be reached, comes from GitHub.
+fetch_payload() {
+  local out=$1 base=https://download.elchi.io/installer want="" name="" have
+  if [ "${ELCHI_REPO}@${ELCHI_REF}" = "CloudNativeWorks/elchi-archive@main" ]; then
+    read -r want name < <(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 60 "${base}/latest") || true
+    if [[ "$want" =~ ^[0-9a-f]{64}$ && "$name" =~ ^elchi-installer-[0-9a-f]+\.tar\.gz$ ]] \
+      && curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 -o "$out" "${base}/${name}"; then
+      have=$( { sha256sum "$out" 2>/dev/null || shasum -a 256 "$out"; } | cut -d' ' -f1)
+      [ "$have" = "$want" ] && return 0
+      printf '[ERR] checksum mismatch for %s\n' "${base}/${name}" >&2
+      exit 1
+    fi
+    printf '[WARN] the installer is not reachable at %s, trying GitHub\n' "$base" >&2
+  fi
+  curl -fL --retry 3 --retry-delay 2 -o "$out" "$URL" \
+    || { printf '[ERR] failed to fetch %s\n' "$URL" >&2; exit 1; }
+}
+
 printf '[INFO] downloading installer payload (%s @ %s)\n' "$ELCHI_REPO" "$ELCHI_REF"
-curl -fL --retry 3 --retry-delay 2 -o "${WORKDIR}/repo.tar.gz" "$URL" \
-  || { printf '[ERR] failed to fetch %s\n' "$URL" >&2; exit 1; }
+fetch_payload "${WORKDIR}/repo.tar.gz"
 
 printf '[INFO] extracting\n'
 tar -xzf "${WORKDIR}/repo.tar.gz" -C "$WORKDIR"

@@ -27,11 +27,14 @@ otel::setup() {
 
   if [ ! -x "$OTEL_BIN" ]; then
     local url="https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${v}/otelcol-contrib_${v}_linux_${ELCHI_ARCH}.tar.gz"
+    url=$(binary::mirror "$url")
     local tmp
     tmp=$(mktemp -d)
     log::info "downloading otelcol-contrib ${v}"
     retry 3 5 curl -fL --retry 3 --retry-delay 2 -o "${tmp}/otel.tar.gz" "$url" \
-      || { rm -rf "$tmp"; die "otelcol download failed"; }
+      || { rm -rf "$tmp"; die "otelcol download failed: $url"; }
+    binary::check_mirrored "$url" "${tmp}/otel.tar.gz" \
+      || { rm -rf "$tmp"; die "sha256 mismatch: $url"; }
     tar -xzf "${tmp}/otel.tar.gz" -C "$tmp" || { rm -rf "$tmp"; die "otelcol tarball extract failed"; }
     install -m 0755 -o root -g root "${tmp}/otelcol-contrib" "${OTEL_BIN}.new"
     mv -f "${OTEL_BIN}.new" "$OTEL_BIN"

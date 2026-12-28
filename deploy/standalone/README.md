@@ -83,9 +83,10 @@ sudo bash deploy/standalone/install.sh \
 
 ### Bootstrap (curl | bash)
 
-`get.sh` fetches the `elchi-archive` `main` branch as a tarball, extracts
-it, and exec's `install.sh` with the args you forwarded. Pin to a
-specific revision with `--ref=<sha-or-tag>` if you want reproducible runs.
+`get.sh` fetches the installer package of the `elchi-archive` `main` branch
+from `download.elchi.io`, checks its sha256, extracts it, and exec's
+`install.sh` with the args you forwarded. Pin to a specific revision with
+`--ref=<sha-or-tag>` if you want reproducible runs (fetched from GitHub).
 
 ```bash
 curl -fsSL https://download.elchi.io/standalone/get.sh \
