@@ -725,7 +725,7 @@
           "name": "elchi-dist-v1.11.1.tar.gz",
           "type": "bundle",
           "description": "elchi UI static distribution bundle (index.html + assets)",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ui-v1.11.1/elchi-dist-v1.11.1.tar.gz",
+          "download_url": "https://download.elchi.io/ui/1.11.1/elchi-dist-v1.11.1.tar.gz",
           "sha256": "6011d2e015d59399088be6f72a4c60fd84ede7d99c400b78a46773dae6e8dc62"
         }
       ]
