@@ -20,14 +20,14 @@
 # Each version is read fresh from deploy/docker/versions.env as the OLD value,
 # so a stale/equal value here is just a no-op (never a downgrade).
 
-BACKEND="v2.1.0-v0.15.0-envoy1.39.4"   # either the backend SEGMENT only, e.g. v1.6.1
+BACKEND="v2.1.1-v0.15.0-envoy1.39.4"   # either the backend SEGMENT only, e.g. v1.6.1
                   #   (keeps the current -v0.15.0-envoy1.39.4 tail), or the FULL
-                  #   variant, e.g. v2.1.0-v0.15.0-envoy1.39.4 — needed whenever the
+                  #   variant, e.g. v2.1.1-v0.15.0-envoy1.39.4 — needed whenever the
                   #   go-control-plane core or the default Envoy changes. Standalone's
                   #   elchi- prefix is kept either way.
-UI="v1.11.0"             # UI image, e.g. v1.5.2
+UI="v1.11.1"             # UI image, e.g. v1.5.2
 COREDNS="v0.1.5"        # CoreDNS / GSLB image, e.g. v0.1.5
-COLLECTOR="v0.2.1"      # elchi-collector, e.g. v0.1.12
+COLLECTOR="v0.3.0"      # elchi-collector, e.g. v0.1.12
 
 CLIENT="v2.4.0"         # agent release TAG in the portal's download links, e.g. v1.7.0
                   #   (every download.elchi.io/client/X.Y.Z/ link is rewritten;

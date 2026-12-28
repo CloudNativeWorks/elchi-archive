@@ -256,7 +256,7 @@ publish in that window can fail and has to be repeated), and connections
 through Envoy (xDS, agents, UI) drop and reconnect.
 
 ```bash
-deploy/docker/upgrade.sh   --ui-version=v1.11.0   # rolling update; the settings stay
+deploy/docker/upgrade.sh   --ui-version=v1.11.1   # rolling update; the settings stay
 deploy/docker/uninstall.sh                  # remove stack, keep data volumes
 deploy/docker/uninstall.sh --purge          # also drop volumes, configs, secrets, state
                                             # and the CA (/etc/elchi.ca)

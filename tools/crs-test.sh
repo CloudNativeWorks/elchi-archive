@@ -288,7 +288,7 @@ step_impact(){
   python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["crs_version"]==sys.argv[2] and r["shield_version"]=="v1.10.0" and r["generated_at"]=="2026-01-01T00:00:00Z"' "$WORK/imp1.json" "$CRS_VERSION" \
     && ok "report written for the bundle version, by that shield" || bad "report content"
   # The same measurement by a newer shield, at another time: nothing new.
-  fake_shield "$sh/v1.11.0" v1.11.0
+  fake_shield "$sh/v1.11.1" v1.11.1
   res=$(IMPACT_GENERATED_AT=2026-02-02T00:00:00Z bash "$HERE/tools/crs-impact.sh" "$CRS_VERSION" "$tar" "$sh" v1.3.0 "$WORK/imp2.json" "$WORK/imp1.json")
   [[ $res == *"mode=same"* && ! -e $WORK/imp2.json ]] && ok "same measurement (other time, other shield) → mode=same, nothing written" || bad "same: $res"
   res=$(FAKE_SCORE=4 bash "$HERE/tools/crs-impact.sh" "$CRS_VERSION" "$tar" "$sh" v1.3.0 "$WORK/imp3.json" "$WORK/imp1.json")
