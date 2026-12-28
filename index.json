@@ -856,14 +856,14 @@
           "name": "elchi-v2.1.1-v0.15.0-envoy1.39.4",
           "type": "binary",
           "description": "elchi-backend control-plane variant elchi-v2.1.1-v0.15.0-envoy1.39.4",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-backend-v2.1.1/elchi-v2.1.1-v0.15.0-envoy1.39.4",
+          "download_url": "https://download.elchi.io/backend/2.1.1/elchi-v2.1.1-v0.15.0-envoy1.39.4",
           "sha256": "f1eee0f7afbbb9ae712b5a3014c9b64cfb2b9d3fe103a0736d0a87cc3f739599"
         },
         {
           "name": "elchi-v2.1.1-v0.15.0-envoy1.40.2",
           "type": "binary",
           "description": "elchi-backend control-plane variant elchi-v2.1.1-v0.15.0-envoy1.40.2",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-backend-v2.1.1/elchi-v2.1.1-v0.15.0-envoy1.40.2",
+          "download_url": "https://download.elchi.io/backend/2.1.1/elchi-v2.1.1-v0.15.0-envoy1.40.2",
           "sha256": "f3642d6260fcf7887b8dc8bbf54a8261f84a9e9f04c65e902f699fa350af8de8"
         }
       ]
