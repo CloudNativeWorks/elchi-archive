@@ -6,12 +6,12 @@
       "binaries": [
         {
           "arch": "linux-amd64",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/v1.40.2/envoy-linux-amd64",
+          "download_url": "https://download.elchi.io/envoy/1.40.2/envoy-linux-amd64",
           "sha256": "1d64506e25c1844f146162ddb2ece7010fa4e784faddb40a079021491f1f03cc"
         },
         {
           "arch": "linux-arm64",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/v1.40.2/envoy-linux-arm64",
+          "download_url": "https://download.elchi.io/envoy/1.40.2/envoy-linux-arm64",
           "sha256": "b9d6d1e06dd5838a3506de9f4deebad3de9a2ce6cadb87cd76222ca286213baf"
         }
       ]
@@ -58,20 +58,20 @@
         {
           "name": "elchi-client-linux-amd64",
           "type": "binary",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.4.0/elchi-client-linux-amd64",
+          "download_url": "https://download.elchi.io/client/2.4.0/elchi-client-linux-amd64",
           "sha256": "adb864c890eeef0d038b1eaa714ea304f0dc23afa1ae31460bd8675014013025"
         },
         {
           "name": "elchi-install.sh",
           "type": "script",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.4.0/elchi-install.sh",
+          "download_url": "https://download.elchi.io/client/2.4.0/elchi-install.sh",
           "sha256": "1cf863ea2ce7f4c30541ea29a591e0cff3ee576dd629a06a3b341991beeac7d4"
         },
         {
           "name": "elchi-shield-linux-amd64",
           "type": "binary",
           "description": "elchi-shield v1.7.0 (Envoy ext_proc WAF sidecar) bundled with this client release",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.4.0/elchi-shield-linux-amd64",
+          "download_url": "https://download.elchi.io/client/2.4.0/elchi-shield-linux-amd64",
           "sha256": "7d3e44a505c18150a8e3c2bb3d74718646b34772fce596931412fadee48a0d55"
         }
       ]
@@ -476,14 +476,14 @@
           "name": "install.sh",
           "type": "script",
           "description": "Elchi Stack installation script for Ubuntu 24.04",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/install-script-v2026.12.25/install.sh",
+          "download_url": "https://download.elchi.io/install-script/2026.12.25/install.sh",
           "sha256": "05100235fe891cce69cec1e9de80160b660bfc4f3c80a4f10a85477ebb912405"
         },
         {
           "name": "uninstall.sh",
           "type": "script",
           "description": "Elchi Stack uninstallation script",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/install-script-v2026.12.25/uninstall.sh",
+          "download_url": "https://download.elchi.io/install-script/2026.12.25/uninstall.sh",
           "sha256": "9659252a2bcf878f8b1cbf1ceef33834582c123823cf5ae765318397d2c9670a"
         }
       ]
@@ -499,7 +499,7 @@
           "type": "binary",
           "arch": "linux-amd64",
           "description": "CoreDNS with Elchi GSLB plugin for Linux AMD64",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-gslb-v0.1.5/coredns-elchi-linux-amd64",
+          "download_url": "https://download.elchi.io/gslb/0.1.5/coredns-elchi-linux-amd64",
           "sha256": "414c000ab04084a878e684466c9949e185a713c072b7462ef95fbc406091f3f8"
         }
       ]
@@ -536,7 +536,7 @@
           "type": "binary",
           "arch": "linux-amd64",
           "description": "elchi-collector \u2014 Envoy ALS ingestion service \u2014 for Linux AMD64",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-collector-v0.2.1/elchi-collector-linux-amd64",
+          "download_url": "https://download.elchi.io/collector/0.2.1/elchi-collector-linux-amd64",
           "sha256": "dea7b722c65e52e3045cbd7fd29ceb868a9ace34db3c24bd96b2838a617e840b"
         }
       ]
@@ -579,7 +579,7 @@
           "name": "elchi-shield-linux-amd64",
           "type": "binary",
           "description": "elchi-shield (Envoy ext_proc API-security / WAF sidecar) bundled with Elchi Client v2.4.0",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.4.0/elchi-shield-linux-amd64",
+          "download_url": "https://download.elchi.io/shield/1.7.0/elchi-shield-linux-amd64",
           "sha256": "7d3e44a505c18150a8e3c2bb3d74718646b34772fce596931412fadee48a0d55"
         }
       ]
@@ -696,7 +696,7 @@
       "binaries": [
         {
           "arch": "wasm-amd64",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/coroza-v0.6.0/coraza-amd64.wasm",
+          "download_url": "https://download.elchi.io/coraza/0.6.0/coraza-amd64.wasm",
           "sha256": "740f64c01ed26f06670b6416387e98624316f7b7ce72909a6c147590bace7c67"
         }
       ]
@@ -711,7 +711,7 @@
           "name": "elchi-dist-v1.11.0.tar.gz",
           "type": "bundle",
           "description": "elchi UI static distribution bundle (index.html + assets)",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ui-v1.11.0/elchi-dist-v1.11.0.tar.gz",
+          "download_url": "https://download.elchi.io/ui/1.11.0/elchi-dist-v1.11.0.tar.gz",
           "sha256": "a6f9113439f64dd4ad0715b27a7989af648fd55cd2d221beba6615187d7711a9"
         }
       ]
@@ -856,14 +856,14 @@
           "name": "elchi-v2.1.0-v0.15.0-envoy1.39.4",
           "type": "binary",
           "description": "elchi-backend control-plane variant elchi-v2.1.0-v0.15.0-envoy1.39.4",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-backend-v2.1.0/elchi-v2.1.0-v0.15.0-envoy1.39.4",
+          "download_url": "https://download.elchi.io/backend/2.1.0/elchi-v2.1.0-v0.15.0-envoy1.39.4",
           "sha256": "61bb66e1630fd90b5519c2639bc2825e44f87b2ec5678c5da6279614b0616c74"
         },
         {
           "name": "elchi-v2.1.0-v0.15.0-envoy1.40.2",
           "type": "binary",
           "description": "elchi-backend control-plane variant elchi-v2.1.0-v0.15.0-envoy1.40.2",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-backend-v2.1.0/elchi-v2.1.0-v0.15.0-envoy1.40.2",
+          "download_url": "https://download.elchi.io/backend/2.1.0/elchi-v2.1.0-v0.15.0-envoy1.40.2",
           "sha256": "27289879264ce9d72e34e41a4c017e5ce5ee158c898507e5ed0fd3361582cb30"
         }
       ]
@@ -1099,21 +1099,21 @@
           "name": "elchi-ai-gateway-linux-amd64",
           "type": "binary",
           "description": "elchi-ai-gateway supervisor (manages the Agent Router ext_proc) with extproc v1.3.0",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.5.0/elchi-ai-gateway-linux-amd64",
+          "download_url": "https://download.elchi.io/ai-gateway/0.5.0/elchi-ai-gateway-linux-amd64",
           "sha256": "06a84e4127e323279efa0bdcd7782f8f641bec07aea16ead31c78dd0d96ca327"
         },
         {
           "name": "elchi-ai-gateway-install.sh",
           "type": "script",
           "description": "elchi-ai-gateway installer (elchi-client's installer runs it)",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.5.0/elchi-ai-gateway-install.sh",
+          "download_url": "https://download.elchi.io/ai-gateway/0.5.0/elchi-ai-gateway-install.sh",
           "sha256": "5b5f0783577f884ef95641ee75438ed1537097ed04b226e850936bc4b5490f6a"
         },
         {
           "name": "elchi-ai-gateway-uninstall.sh",
           "type": "script",
           "description": "elchi-ai-gateway uninstaller",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.5.0/elchi-ai-gateway-uninstall.sh",
+          "download_url": "https://download.elchi.io/ai-gateway/0.5.0/elchi-ai-gateway-uninstall.sh",
           "sha256": "f12bceb4e3d58b1b6fdb69c72aed68b02d6307598920b1bc30e638058f6ae1d1"
         }
       ]
@@ -1281,7 +1281,7 @@
       "binaries": [
         {
           "arch": "linux-amd64",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ai-gateway-v0.5.0/extproc-linux-amd64",
+          "download_url": "https://download.elchi.io/ai-gateway-extproc/1.3.0/extproc-linux-amd64",
           "sha256": "50003c5d637ec192b8972e5b239b2752e812c6d34b98aefd3024b92364684c13"
         }
       ]
@@ -1312,7 +1312,7 @@
           "type": "iso",
           "arch": "linux-amd64",
           "description": "Elchi OS 0.9.0 installation image (BIOS + UEFI, bare metal and virtual)",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v0.9.0/elchi-os-0.9.0.iso",
+          "download_url": "https://download.elchi.io/os/0.9.0/elchi-os-0.9.0.iso",
           "sha256": "5096803266cc104d1dbc5418eea3ae83effc2ffe6b9641c90871a9e1e78c6787"
         },
         {
@@ -1320,7 +1320,7 @@
           "type": "ova",
           "arch": "linux-amd64",
           "description": "Elchi OS 0.9.0 appliance for VMware vSphere / Workstation",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v0.9.0/elchi-os-0.9.0.ova",
+          "download_url": "https://download.elchi.io/os/0.9.0/elchi-os-0.9.0.ova",
           "sha256": "1484d1067030f569f9f823f71e1fb0ce379ae4ecc8ae2dbc855889de748356ef"
         },
         {
@@ -1328,7 +1328,7 @@
           "type": "image",
           "arch": "linux-amd64",
           "description": "Elchi OS 0.9.0 disk image for KVM / Proxmox / OpenStack",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v0.9.0/elchi-os_0.9.0.qcow2",
+          "download_url": "https://download.elchi.io/os/0.9.0/elchi-os_0.9.0.qcow2",
           "sha256": "fad95be2019764b48f0839e4cf450f4468a21d0e0732190614055e45f239ec57"
         },
         {
@@ -1336,21 +1336,21 @@
           "type": "update",
           "arch": "linux-amd64",
           "description": "Elchi OS 0.9.0 in-place upgrade bundle, applied with `system upgrade` on an existing appliance",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v0.9.0/elchi-os_0.9.0.update.tar",
+          "download_url": "https://download.elchi.io/os/0.9.0/elchi-os_0.9.0.update.tar",
           "sha256": "7633da00b10201adedf826efb4bdfbab5fec5efbcc0672fc4579b54337519605"
         },
         {
           "name": "SHA256SUMS",
           "type": "checksums",
           "description": "Checksums for the Elchi OS 0.9.0 images",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v0.9.0/SHA256SUMS",
+          "download_url": "https://download.elchi.io/os/0.9.0/SHA256SUMS",
           "sha256": "9005c702eba18247779ffae5f7652a55358a9ef969b0ad918dfd877917bbbd72"
         },
         {
           "name": "SHA256SUMS.asc",
           "type": "signature",
           "description": "Detached signature of SHA256SUMS (Elchi release signing key)",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v0.9.0/SHA256SUMS.asc",
+          "download_url": "https://download.elchi.io/os/0.9.0/SHA256SUMS.asc",
           "sha256": "43036b3fe837505b8620da4f113b7e08570ed5a4b34fb5b660e5233bd9a811ba"
         }
       ]
@@ -1641,43 +1641,43 @@
         {
           "name": "SHA256SUMS",
           "type": "checksums",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/SHA256SUMS",
+          "download_url": "https://download.elchi.io/crs/4.32.0/SHA256SUMS?sha256=b87ac766e801903fda5f78fa6582e33ac001e5d259e665abc9ac8f5b7635699f",
           "sha256": "b87ac766e801903fda5f78fa6582e33ac001e5d259e665abc9ac8f5b7635699f"
         },
         {
           "name": "SHA256SUMS.asc",
           "type": "signature",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/SHA256SUMS.asc",
+          "download_url": "https://download.elchi.io/crs/4.32.0/SHA256SUMS.asc?sha256=a0fae3bd604a911844b86b8e18fc9b83e536ec25e93af0aecdcda38b15987f80",
           "sha256": "a0fae3bd604a911844b86b8e18fc9b83e536ec25e93af0aecdcda38b15987f80"
         },
         {
           "name": "crs-bundle-v4.32.0.tar.gz",
           "type": "bundle",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/crs-bundle-v4.32.0.tar.gz",
+          "download_url": "https://download.elchi.io/crs/4.32.0/crs-bundle-v4.32.0.tar.gz",
           "sha256": "9bc0b1ea34971b6f73e1954d0b6e7f9f14426d4bfe26e3a3ef3f8b7859b3101f"
         },
         {
           "name": "crs_impact_v4.32.0.json",
           "type": "impact",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/crs_impact_v4.32.0.json",
+          "download_url": "https://download.elchi.io/crs/4.32.0/crs_impact_v4.32.0.json?sha256=85ce06c9115f301c20b3955bc030d8141e14b33edf50f1455ed5c82ca6b0df2a",
           "sha256": "85ce06c9115f301c20b3955bc030d8141e14b33edf50f1455ed5c82ca6b0df2a"
         },
         {
           "name": "crs_rules_coreruleset_v4.32.0.json",
           "type": "library",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/crs_rules_coreruleset_v4.32.0.json",
+          "download_url": "https://download.elchi.io/crs/4.32.0/crs_rules_coreruleset_v4.32.0.json",
           "sha256": "5ef7cc198d74d41cdd8315d342cb2925a0467add98174c47a9ac327fd4c275ab"
         },
         {
           "name": "crs_rules_coreruleset_v4.32.0_metadata.json",
           "type": "library_metadata",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/crs_rules_coreruleset_v4.32.0_metadata.json",
+          "download_url": "https://download.elchi.io/crs/4.32.0/crs_rules_coreruleset_v4.32.0_metadata.json",
           "sha256": "d79a3f0d498f28d3ce07719292ff45536b1ad0b571bafe51c6facc657812a1b3"
         },
         {
           "name": "manifest.json",
           "type": "manifest",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/crs-v4.32.0/manifest.json",
+          "download_url": "https://download.elchi.io/crs/4.32.0/manifest.json?sha256=8349b0970ff9da91ee4b24028008c91706a05bcd2da9a52b8b722eec53b13189",
           "sha256": "8349b0970ff9da91ee4b24028008c91706a05bcd2da9a52b8b722eec53b13189"
         }
       ],
