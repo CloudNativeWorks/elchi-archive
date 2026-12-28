@@ -22,12 +22,12 @@
       "binaries": [
         {
           "arch": "linux-amd64",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/v1.39.4/envoy-linux-amd64",
+          "download_url": "https://download.elchi.io/envoy/1.39.4/envoy-linux-amd64",
           "sha256": "75e87c490b953c959af46483ff3406dc15322187a8cac7be91b1477d090019bc"
         },
         {
           "arch": "linux-arm64",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/v1.39.4/envoy-linux-arm64",
+          "download_url": "https://download.elchi.io/envoy/1.39.4/envoy-linux-arm64",
           "sha256": "6b0640696b20c1faeb5cf725d1c73c0dc35ce824febe9e4326e7083f0f411b45"
         }
       ]
