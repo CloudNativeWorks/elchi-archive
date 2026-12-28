@@ -1359,7 +1359,7 @@
           "type": "iso",
           "arch": "linux-amd64",
           "description": "Elchi OS 1.0.0 installation image (BIOS + UEFI, bare metal and virtual)",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v1.0.0/elchi-os-1.0.0.iso",
+          "download_url": "https://download.elchi.io/os/1.0.0/elchi-os-1.0.0.iso",
           "sha256": "9035db166492db4bbb0364cae9fdc31a83df903fb09f0fb7d62977b45edaf082"
         },
         {
@@ -1367,7 +1367,7 @@
           "type": "ova",
           "arch": "linux-amd64",
           "description": "Elchi OS 1.0.0 appliance for VMware vSphere / Workstation",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v1.0.0/elchi-os-1.0.0.ova",
+          "download_url": "https://download.elchi.io/os/1.0.0/elchi-os-1.0.0.ova",
           "sha256": "1f8cc933486e666d2ca87a73af7e0966bc0b8e79c1059632e10432e79f6ac46f"
         },
         {
@@ -1375,7 +1375,7 @@
           "type": "image",
           "arch": "linux-amd64",
           "description": "Elchi OS 1.0.0 disk image for KVM / Proxmox / OpenStack",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v1.0.0/elchi-os_1.0.0.qcow2",
+          "download_url": "https://download.elchi.io/os/1.0.0/elchi-os_1.0.0.qcow2",
           "sha256": "a0ac83d53af9b558ae5eafb03d7063586660b8588d41b62c649fba8b6479896f"
         },
         {
@@ -1383,21 +1383,21 @@
           "type": "update",
           "arch": "linux-amd64",
           "description": "Elchi OS 1.0.0 in-place upgrade bundle, applied with `system upgrade` on an existing appliance",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v1.0.0/elchi-os_1.0.0.update.tar",
+          "download_url": "https://download.elchi.io/os/1.0.0/elchi-os_1.0.0.update.tar",
           "sha256": "cd84e3861fb52910b4be2169d9196e548406a42e1224d8e6244595541975edd8"
         },
         {
           "name": "SHA256SUMS",
           "type": "checksums",
           "description": "Checksums for the Elchi OS 1.0.0 images",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v1.0.0/SHA256SUMS",
+          "download_url": "https://download.elchi.io/os/1.0.0/SHA256SUMS",
           "sha256": "5a32f12807dbaac1ee1e9231839d3a459a096a0330489958c8466349bc399823"
         },
         {
           "name": "SHA256SUMS.asc",
           "type": "signature",
           "description": "Detached signature of SHA256SUMS (Elchi release signing key)",
-          "download_url": "https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-os-v1.0.0/SHA256SUMS.asc",
+          "download_url": "https://download.elchi.io/os/1.0.0/SHA256SUMS.asc",
           "sha256": "e5592f8c6321309b873111db1288223d1cc494ad747b62846344e25cca5ecb73"
         }
       ]
