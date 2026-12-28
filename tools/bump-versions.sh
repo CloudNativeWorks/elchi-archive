@@ -30,7 +30,7 @@ COREDNS="v0.1.5"        # CoreDNS / GSLB image, e.g. v0.1.5
 COLLECTOR="v0.2.1"      # elchi-collector, e.g. v0.1.12
 
 CLIENT="v2.4.0"         # agent release TAG in the portal's download links, e.g. v1.7.0
-                  #   (every releases/download/elchi-client-vX.Y.Z/ link is rewritten;
+                  #   (every download.elchi.io/client/X.Y.Z/ link is rewritten;
                   #   the old value is found in the files, never typed here)
 # No SHIELD field: no file here pins a shield default — the client release
 # bundles it (build-elchi-client.yml), so bumping the client covers it.
@@ -128,19 +128,19 @@ bump_simple() {  # bump_simple <label> <versions.env var> <index.json key> <new>
 [ -n "$UI" ]        && bump_simple ui        ELCHI_DEFAULT_UI_VERSION        ui_releases              "$UI"
 [ -n "$COREDNS" ]   && bump_simple coredns   ELCHI_DEFAULT_COREDNS_VERSION   elchi_gslb_releases      "$COREDNS"
 [ -n "$COLLECTOR" ] && bump_simple collector ELCHI_DEFAULT_COLLECTOR_VERSION elchi_collector_releases "$COLLECTOR"
-# The agent's own release tag (elchi-client-vX.Y.Z in the portal's download
-# links). It is not a component default and has no versions.env entry, so the
+# The agent's own release (download.elchi.io/client/X.Y.Z/ in the portal's
+# download links). It is not a component default and has no versions.env entry, so the
 # current value is read from the links themselves: every
-# releases/download/elchi-client-v<semver>/ is rewritten. Only the URL form is
+# download.elchi.io/client/<semver>/ is rewritten. Only the URL form is
 # touched — prose naming an old client tag on purpose (the workflow comment
 # about elchi-client-v1.6.3) stays. The guard in the perl pass below keeps the
 # other bumps away from these tags.
-CLIENT_RE='releases/download/elchi-client-v[0-9]+\.[0-9]+\.[0-9]+/'
+CLIENT_RE='download\.elchi\.io/client/[0-9]+\.[0-9]+\.[0-9]+/'
 CLIENT_TAG=""
 if [ -n "$CLIENT" ]; then
   CLIENT_TAG="elchi-client-$(vnorm "$CLIENT")"
   olds=$(list_files | xargs grep -hoE "$CLIENT_RE" 2>/dev/null \
-           | sed -E 's|^releases/download/||; s|/$||' | sort -u | grep -vxF "$CLIENT_TAG" || true)
+           | sed -E 's|^.*/client/|elchi-client-v|; s|/$||' | sort -u | grep -vxF "$CLIENT_TAG" || true)
   if [ -z "$olds" ]; then
     info "${c_yel}skip${c_rst} client: links already ${CLIENT_TAG}"
     CLIENT_TAG=""
@@ -176,7 +176,8 @@ while IFS= read -r f; do
       s/(?<!elchi-client-)(?<!elchi-shield-)(?<!elchi-os-)(?<!METRICS_ROUTE_SINCE=")\Q$o\E(?![\d]|-v\d)/$n/g;
     }
     if (length $ENV{CLIENT_TAG}) {
-      s{releases/download/elchi-client-v\d+\.\d+\.\d+/}{releases/download/$ENV{CLIENT_TAG}/}g;
+      (my $n = $ENV{CLIENT_TAG}) =~ s/^elchi-client-v//;
+      s{download\.elchi\.io/client/\d+\.\d+\.\d+/}{download.elchi.io/client/$n/}g;
     }
   ' "$f")
   [ "$new" = "$(cat "$f")" ] && continue

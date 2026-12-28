@@ -13,7 +13,7 @@ Envoy) use their official upstream images.
 ## Quick start (online)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+curl -fsSL https://download.elchi.io/docker/get.sh \
   | sudo bash -s -- --main-address=<your-dns-or-ip>
 ```
 
@@ -273,7 +273,7 @@ standalone installer, M1 fans out over **SSH** — it installs Docker on each
 other node, joins them to the Swarm (with per-node logging), then deploys:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+curl -fsSL https://download.elchi.io/docker/get.sh \
   | sudo bash -s -- \
       --main-address=45.13.226.177 \
       --nodes=45.13.226.177,45.13.226.226,198.105.112.107 \

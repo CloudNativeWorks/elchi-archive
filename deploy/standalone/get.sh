@@ -7,7 +7,7 @@
 #
 # Typical use:
 #
-#   curl -fsSL https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+#   curl -fsSL https://download.elchi.io/standalone/get.sh \
 #     | sudo bash -s -- \
 #         --nodes=10.10.10.2,10.10.10.3,10.10.10.4 \
 #         --ssh-user=ubuntu --ssh-key=/root/.ssh/cluster_key \

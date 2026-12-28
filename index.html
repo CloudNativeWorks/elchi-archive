@@ -325,7 +325,7 @@
                     (auto-detects the first non-loopback IPv4 from <code>hostname -I</code>):
                 </p>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- \
                     --main-address=elchi.example.com</div>
                 <p>
@@ -335,7 +335,7 @@
                     <code>--ui-version=</code> / <code>--backend-version=</code> / <code>--envoy-version=</code> /
                     <code>--coredns-version=</code> / <code>--collector-version=</code> flag.
                 </p></div><div class="variant" id="bare-metal-v2" role="tabpanel" aria-labelledby="seg-bare-metal-v2" hidden><h2 class="variant-title">3-VM cluster, multi-version backend, key-based SSH</h2><div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- \
                     --nodes=10.10.10.2,10.10.10.3,10.10.10.4 \
                     --ssh-user=ubuntu --ssh-key=/root/.ssh/cluster_key \
@@ -385,7 +385,7 @@
                     name <code>&lt;hostname&gt;-controlplane-&lt;X.Y.Z&gt;</code> and the installer rejects
                     them. Capacity scales by adding nodes, not by replicating a variant on the same node.
                 </p></div><div class="variant" id="bare-metal-v3" role="tabpanel" aria-labelledby="seg-bare-metal-v3" hidden><h2 class="variant-title">3-VM cluster, no SSH key set up yet (interactive bootstrap)</h2><div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- \
                     --nodes=10.10.10.2,10.10.10.3,10.10.10.4 \
                     --ssh-bootstrap \
@@ -425,7 +425,7 @@
                 </p></section><section class="ref-sec" id="bare-metal-install-sh-full-flag-reference"><h3><code>install.sh</code> — full flag reference</h3><p>
                     Every variant tag in <code>--backend-version</code> is a full release-asset name
                     (<code>elchi-vX.Y.Z-vA.B.C-envoyP.Q.R</code>), downloaded from the public
-                    <a href="https://github.com/CloudNativeWorks/elchi-archive/releases">elchi-archive releases</a>
+                    <a href="#releases">elchi-archive releases</a>
                     — mirrored there from the private <code>elchi-backend</code> repo by the
                     <code>build-elchi-backend</code> workflow. Multiple variants are comma-separated and
                     each gets its own systemd template unit + <code>/etc/elchi/&lt;variant&gt;/</code>
@@ -785,7 +785,7 @@
 
                 <h4>Add a new variant alongside what's already running (additive)</h4>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- --upgrade \
                     --add-backend-version=elchi-v1.9.2-v0.15.0-envoy1.40.2</div>
                 <p>
@@ -799,7 +799,7 @@
 
                 <h4>Bump just the UI (sadece UI güncelleme)</h4>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- --upgrade --ui-version=v1.11.0</div>
                 <p>
                     Backend / envoy / coredns are not touched — every other component's
@@ -809,32 +809,32 @@
 
                 <h4>Bump just CoreDNS (only when GSLB is enabled)</h4>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- --upgrade --coredns-version=v0.1.5</div>
 
                 <h4>Replace the variant set explicitly (full union)</h4>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- --upgrade \
                     --backend-version=elchi-v2.1.0-v0.15.0-envoy1.39.4,elchi-v1.9.2-v0.15.0-envoy1.40.2</div>
 
                 <h4>Replace a variant + drop the old one (declarative)</h4>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- --upgrade \
                     --backend-version=elchi-v1.9.2-v0.15.0-envoy1.40.2 \
                     --prune-missing</div>
 
                 <h4>Bump the UI + Envoy proxy together</h4>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- --upgrade \
                     --ui-version=v1.11.0 \
                     --envoy-version=v1.39.4</div>
 
                 <h4>Rotate the Grafana admin password</h4>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- --upgrade \
                     --grafana-password=$(openssl rand -hex 16)</div>
                 <p>
@@ -960,7 +960,7 @@
 
                 <h4>Single node (this machine only)</h4>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- --uninstall --yes-i-mean-it</div>
                 <p>
                     Stops + disables every <code>elchi-*</code> unit, removes unit files,
@@ -972,7 +972,7 @@
 
                 <h4>Whole cluster — fan out from M1 to every node</h4>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- --uninstall --all-nodes --yes-i-mean-it</div>
                 <p>
                     Reads <code>/etc/elchi/nodes.list</code> on M1, SSHes into every M2..Mn
@@ -986,7 +986,7 @@
 
                 <h4>Wipe everything (data + packages + secrets + SSH bootstrap material)</h4>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+                    https://download.elchi.io/standalone/get.sh \
                     | sudo bash -s -- --uninstall --all-nodes --purge-all --yes-i-mean-it</div>
                 <p class="note">
                     <strong>--purge-all is destructive and irreversible:</strong> drops
@@ -1494,7 +1494,7 @@
                     (single-node). Prints the UI / Grafana URLs and the Grafana password when done:
                 </p>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+                    https://download.elchi.io/docker/get.sh \
                     | sudo bash -s -- \
                     --main-address=&lt;your-dns-or-ip&gt;</div>
                 <p>
@@ -1508,7 +1508,7 @@
                     version must be unique per variant:
                 </p>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+                    https://download.elchi.io/docker/get.sh \
                     | sudo bash -s -- \
                     --main-address=elchi.example.com \
                     --backend-version=v2.1.0-v0.15.0-envoy1.39.4,v1.9.2-v0.15.0-envoy1.40.2 \
@@ -1519,12 +1519,12 @@
                 </p>
                 <div class="stdl-cmd"># custom edge port (TLS stays on)
                     curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+                    https://download.elchi.io/docker/get.sh \
                     | sudo bash -s -- --main-address=10.0.0.5 --port=8443
 
                     # render only, no deploy (inspect ~/.elchi-docker/gen/)
                     curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+                    https://download.elchi.io/docker/get.sh \
                     | sudo bash -s -- --main-address=10.0.0.5 --dry-run</div></div><p class="next"><a href="#edge-host" data-goto="edge-host"><span class="next-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square"/></svg></span>Next: add your first edge host</a></p></div><div class="reference"><h2 class="ref-title">Docker Swarm reference</h2><section class="ref-sec" id="docker-swarm-how-it-works"><h3>How it works</h3><p>
                     Bring up the entire elchi stack on <strong>Docker Swarm</strong> with a single
                     <code>docker stack deploy</code> — online or fully <strong>offline</strong>
@@ -1843,7 +1843,7 @@
                     (honours the same version flags so the bundle matches your install):
                 </p>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+                    https://download.elchi.io/docker/get.sh \
                     | sudo bash -s -- --script=save-images.sh --output=elchi-images.tar</div>
                 <p>
                     Copy <strong>both</strong> the image tarball and the installer (a
@@ -1865,7 +1865,7 @@
                     first 3 form the storage cluster; the first node is M1:
                 </p>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+                    https://download.elchi.io/docker/get.sh \
                     | sudo bash -s -- \
                     --main-address=45.13.226.177 \
                     --nodes=45.13.226.177,45.13.226.226,198.105.112.107 \
@@ -1890,7 +1890,7 @@
                     Point the stack at managed/external datastores instead of running them in-cluster:
                 </p>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+                    https://download.elchi.io/docker/get.sh \
                     | sudo bash -s -- \
                     --main-address=elchi.example.com \
                     --mongo=external --mongo-uri='mongodb://u:p@m1:27017,m2:27017/?replicaSet=rs0' \
@@ -1903,18 +1903,18 @@
                     is the same flow re-run with new <code>--*-version</code> flags:
                 </p>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+                    https://download.elchi.io/docker/get.sh \
                     | sudo bash -s -- --upgrade \
                     --main-address=elchi.example.com \
                     --ui-version=v1.11.0 \
                     --backend-version=v2.1.0-v0.15.0-envoy1.39.4</div></section><section class="ref-sec" id="docker-swarm-uninstall-sh-remove-the-stack"><h3>uninstall.sh — remove the stack</h3><div class="stdl-cmd"># remove the stack, keep data volumes
                     curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+                    https://download.elchi.io/docker/get.sh \
                     | sudo bash -s -- --uninstall
 
                     # also delete volumes + /etc/elchi (config/secrets/tls) + host tuning + state
                     curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+                    https://download.elchi.io/docker/get.sh \
                     | sudo bash -s -- --uninstall --purge</div>
                 <p>
                     <strong>Full multi-node wipe</strong> — pass the same <code>--nodes</code> so M1 SSHes
@@ -1922,7 +1922,7 @@
                     node leave the Swarm:
                 </p>
                 <div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+                    https://download.elchi.io/docker/get.sh \
                     | sudo bash -s -- \
                     --uninstall --purge --leave-swarm \
                     --nodes=45.13.226.177,45.13.226.226,198.105.112.107</div>
@@ -2014,14 +2014,14 @@
                     date. Pin one with <code>--client-version=vX.Y.Z</code>; every other flag is
                     forwarded to the installer verbatim.
                 </p></div><div class="variant" id="edge-host-v1" role="tabpanel" aria-labelledby="seg-edge-host-v1"><h2 class="variant-title">Production setup (default <code>--cloud=other</code>)</h2><div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/client/get.sh \
+                    https://download.elchi.io/client/get.sh \
                     | sudo bash -s -- \
                     --name=web-server-01 \
                     --host=backend.elchi.io \
                     --port=443 \
                     --tls=true \
                     --token=your-auth-token</div></div><div class="variant" id="edge-host-v2" role="tabpanel" aria-labelledby="seg-edge-host-v2" hidden><h2 class="variant-title">OpenStack deployment (cloud name from UI)</h2><div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/client/get.sh \
+                    https://download.elchi.io/client/get.sh \
                     | sudo bash -s -- \
                     --name=openstack-vm \
                     --host=controller.elchi.io \
@@ -2034,7 +2034,7 @@
                     exactly as it appears in the UI's <strong>Settings → Clouds</strong> list — the
                     client uses this to look up the right metadata service / region.
                 </p></div><div class="variant" id="edge-host-v3" role="tabpanel" aria-labelledby="seg-edge-host-v3" hidden><h2 class="variant-title">With BGP routing (FRR install)</h2><div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/client/get.sh \
+                    https://download.elchi.io/client/get.sh \
                     | sudo bash -s -- \
                     --enable-bgp \
                     --name=edge-router \
@@ -2048,7 +2048,7 @@
                     can announce VIPs / advertise prefixes for the routes elchi-control-plane
                     pushes via BGP. Without it the client only manages Envoy data-plane config.
                 </p></div><div class="variant" id="edge-host-v4" role="tabpanel" aria-labelledby="seg-edge-host-v4" hidden><h2 class="variant-title">With elchi-shield audit + metrics sinks</h2><div class="stdl-cmd">curl -fsSL
-                    https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/client/get.sh \
+                    https://download.elchi.io/client/get.sh \
                     | sudo bash -s -- \
                     --name=web-server-01 \
                     --host=backend.elchi.io \
@@ -2178,16 +2178,16 @@
                     When you'd rather skip the installer wrapper and just drop the binary in place
                     (e.g., from a config-management system or a custom systemd unit):
                 </p>
-                <div class="stdl-cmd">wget https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.4.0/elchi-client-linux-amd64
+                <div class="stdl-cmd">wget https://download.elchi.io/client/2.4.0/elchi-client-linux-amd64
 sudo mv elchi-client-linux-amd64 /usr/local/bin/elchi-client
 sudo chmod +x /usr/local/bin/elchi-client</div>
                 <p>
                     Verify checksum:
-                    <code>wget https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-client-v2.4.0/elchi-client-linux-amd64.sha256
+                    <code>wget https://download.elchi.io/client/2.4.0/elchi-client-linux-amd64.sha256
                     &amp;&amp; sha256sum -c elchi-client-linux-amd64.sha256</code>
                 </p>
 
-                <p class="ref-links"><a href="https://github.com/CloudNativeWorks/elchi-archive/releases">All elchi-client releases</a> <a href="https://github.com/CloudNativeWorks/elchi-archive/releases">Source</a></p></section></div></div><aside class="path-aside"><p class="aside-title" id="inst-edge-host">This path installs</p><dl class="installs" aria-labelledby="inst-edge-host"><dt>Elchi Client</dt><dd><span data-latest="elchi_client_releases">…</span></dd><dt>Elchi Shield</dt><dd><span data-latest-shield>…</span></dd></dl><p class="installs-note"><code>get.sh</code> resolves the newest published client; pin one with <code>--client-version</code>.</p><p class="aside-title" id="need-edge-host">You need</p><ul class="need" aria-labelledby="need-edge-host"><li>A running elchi-stack (any of the three paths)</li><li>The control plane&#x27;s --main-address reachable over HTTPS</li><li>An auth token from the UI: Settings → Tokens</li><li>Run it on the Envoy host, not on M1</li></ul><p class="aside-title" id="idx-edge-host">On this path</p><ol class="path-index" aria-labelledby="idx-edge-host"><li><a href="#edge-host-quick-start">Quick start</a></li><li><a href="#edge-host-how-it-works">How it works</a></li><li><a href="#edge-host-configuration-options">Configuration options</a></li><li><a href="#edge-host-manual-installation">Manual installation</a></li></ol></aside></div></div>
+                <p class="ref-links"><a href="#releases">All elchi-client releases</a></p></section></div></div><aside class="path-aside"><p class="aside-title" id="inst-edge-host">This path installs</p><dl class="installs" aria-labelledby="inst-edge-host"><dt>Elchi Client</dt><dd><span data-latest="elchi_client_releases">…</span></dd><dt>Elchi Shield</dt><dd><span data-latest-shield>…</span></dd></dl><p class="installs-note"><code>get.sh</code> resolves the newest published client; pin one with <code>--client-version</code>.</p><p class="aside-title" id="need-edge-host">You need</p><ul class="need" aria-labelledby="need-edge-host"><li>A running elchi-stack (any of the three paths)</li><li>The control plane&#x27;s --main-address reachable over HTTPS</li><li>An auth token from the UI: Settings → Tokens</li><li>Run it on the Envoy host, not on M1</li></ul><p class="aside-title" id="idx-edge-host">On this path</p><ol class="path-index" aria-labelledby="idx-edge-host"><li><a href="#edge-host-quick-start">Quick start</a></li><li><a href="#edge-host-how-it-works">How it works</a></li><li><a href="#edge-host-configuration-options">Configuration options</a></li><li><a href="#edge-host-manual-installation">Manual installation</a></li></ol></aside></div></div>
 </section>
 
 <section id="releases" class="releases" aria-labelledby="releases-title">
@@ -2199,7 +2199,7 @@ sudo chmod +x /usr/local/bin/elchi-client</div>
     <span class="band-q2" id="rel-q">Component</span>
     <div class="segs segs-wrap" role="tablist" aria-labelledby="rel-q"><button type="button" class="seg" role="tab" id="rtab-backend" aria-selected="true" aria-controls="rel-backend" tabindex="0">Elchi Backend</button><button type="button" class="seg" role="tab" id="rtab-ui" aria-selected="false" aria-controls="rel-ui" tabindex="-1">Elchi UI</button><button type="button" class="seg" role="tab" id="rtab-client" aria-selected="false" aria-controls="rel-client" tabindex="-1">Elchi Client</button><button type="button" class="seg" role="tab" id="rtab-shield" aria-selected="false" aria-controls="rel-shield" tabindex="-1">Elchi Shield</button><button type="button" class="seg" role="tab" id="rtab-crs" aria-selected="false" aria-controls="rel-crs" tabindex="-1">CRS Bundles</button><button type="button" class="seg" role="tab" id="rtab-os" aria-selected="false" aria-controls="rel-os" tabindex="-1">Elchi OS</button><button type="button" class="seg" role="tab" id="rtab-collector" aria-selected="false" aria-controls="rel-collector" tabindex="-1">Elchi Collector</button><button type="button" class="seg" role="tab" id="rtab-gslb" aria-selected="false" aria-controls="rel-gslb" tabindex="-1">Elchi GSLB</button><button type="button" class="seg" role="tab" id="rtab-aigateway" aria-selected="false" aria-controls="rel-aigateway" tabindex="-1">Elchi AI Gateway</button><button type="button" class="seg" role="tab" id="rtab-coraza" aria-selected="false" aria-controls="rel-coraza" tabindex="-1">Coraza WASM</button><button type="button" class="seg" role="tab" id="rtab-envoy" aria-selected="false" aria-controls="rel-envoy" tabindex="-1">Envoy</button></div>
   </div></div>
-  <div class="wrap rel-body"><div class="rel-panel" id="rel-backend" role="tabpanel" aria-labelledby="rtab-backend"><h3>Elchi Backend</h3><p>Control-plane binaries for Linux amd64. One binary per control-plane / Envoy variant: pick the one that matches your Envoy fleet.</p><div class="rel-list" data-key="backend_releases" data-kind="backend">Loading releases…</div></div><div class="rel-panel" id="rel-ui" role="tabpanel" aria-labelledby="rtab-ui" hidden><h3>Elchi UI</h3><p>The UI as a static bundle (index.html + assets), served by nginx on bare-metal.</p><div class="rel-list" data-key="ui_releases" data-kind="ui">Loading releases…</div></div><div class="rel-panel" id="rel-client" role="tabpanel" aria-labelledby="rtab-client" hidden><h3>Elchi Client</h3><p>The data-plane agent, its installer, and the elchi-shield binary it installs alongside.</p><div class="rel-list" data-key="elchi_client_releases" data-kind="client">Loading releases…</div></div><div class="rel-panel" id="rel-shield" role="tabpanel" aria-labelledby="rtab-shield" hidden><h3>Elchi Shield</h3><p>elchi-shield, the Envoy ext_proc API-security / WAF sidecar. Installed alongside elchi-client; this is the standalone binary.</p><div class="rel-list" data-key="elchi_shield_releases" data-kind="shield">Loading releases…</div></div><div class="rel-panel" id="rel-crs" role="tabpanel" aria-labelledby="rtab-crs" hidden><h3>CRS Bundles</h3><p>OWASP Core Rule Set bundles for Shield, with the Shield versions each bundle was tested against.</p><div class="rel-list" data-key="crs_releases" data-kind="crs">Loading releases…</div></div><div class="rel-panel" id="rel-os" role="tabpanel" aria-labelledby="rtab-os" hidden><h3>Elchi OS</h3><p>The Elchi Load Balancer Appliance as a ready-to-run image. <code>.iso</code> installs on bare metal and any hypervisor (BIOS or UEFI), <code>.ova</code> is for VMware, <code>.qcow2</code> for KVM and Proxmox; <code>.update.tar</code> is the signed in-place upgrade bundle (the console command that applies it is not in 0.1.x yet). The proxy is not bundled: install it onto the appliance from the Elchi UI. Verify downloads with <code>SHA256SUMS.asc</code> — signing key fingerprint <code>D822 FA7D 843D 531B 0BB7 2517 E0CD 8557 2DDF 1ACE</code>.</p><div class="rel-list" data-key="elchi_os_releases" data-kind="os">Loading releases…</div></div><div class="rel-panel" id="rel-collector" role="tabpanel" aria-labelledby="rtab-collector" hidden><h3>Elchi Collector</h3><p>elchi-collector ingests the Envoy access-log (ALS) gRPC stream into ClickHouse and MongoDB.</p><div class="rel-list" data-key="elchi_collector_releases" data-kind="collector">Loading releases…</div></div><div class="rel-panel" id="rel-gslb" role="tabpanel" aria-labelledby="rtab-gslb" hidden><h3>Elchi GSLB</h3><p>CoreDNS with the Elchi GSLB plugin: DNS answers from an in-memory snapshot, updated by webhook.</p><div class="rel-list" data-key="elchi_gslb_releases" data-kind="gslb">Loading releases…</div></div><div class="rel-panel" id="rel-aigateway" role="tabpanel" aria-labelledby="rtab-aigateway" hidden><h3>Elchi AI Gateway</h3><p>elchi-ai-gateway, the LLM gateway supervisor sidecar. It manages the upstream Envoy AI Gateway ext_proc (model routing, provider auth, token usage) on client VMs.</p><div class="rel-list" data-key="elchi_ai_gateway_releases" data-kind="aigateway">Loading releases…</div><h4 class="rel-sub">AI Gateway ExtProc</h4><p>The upstream envoyproxy/ai-gateway extproc engine, built from the pinned tag. The elchi-ai-gateway supervisor downloads it at runtime through this index.</p><div class="rel-list" data-key="ai_gateway_extproc_releases">Loading releases…</div></div><div class="rel-panel" id="rel-coraza" role="tabpanel" aria-labelledby="rtab-coraza" hidden><h3>Coraza WASM</h3><p>Coraza web application firewall, compiled as a proxy-wasm module.</p><div class="rel-list" data-key="coroza_releases" data-kind="coraza">Loading releases…</div></div><div class="rel-panel" id="rel-envoy" role="tabpanel" aria-labelledby="rtab-envoy" hidden><h3>Envoy</h3><p>Envoy proxy binaries for Linux amd64 and arm64.</p><div class="rel-list" data-key="releases" data-kind="envoy">Loading releases…</div></div></div>
+  <div class="wrap rel-body"><div class="rel-panel" id="rel-backend" role="tabpanel" aria-labelledby="rtab-backend"><h3>Elchi Backend</h3><p>Control-plane binaries for Linux amd64. One binary per control-plane / Envoy variant: pick the one that matches your Envoy fleet.</p><div class="rel-list" data-key="backend_releases" data-kind="backend">Loading releases…</div></div><div class="rel-panel" id="rel-ui" role="tabpanel" aria-labelledby="rtab-ui" hidden><h3>Elchi UI</h3><p>The UI as a static bundle (index.html + assets), served by nginx on bare-metal.</p><div class="rel-list" data-key="ui_releases" data-kind="ui">Loading releases…</div></div><div class="rel-panel" id="rel-client" role="tabpanel" aria-labelledby="rtab-client" hidden><h3>Elchi Client</h3><p>The data-plane agent, its installer, and the elchi-shield binary it installs alongside.</p><div class="rel-list" data-key="elchi_client_releases" data-kind="client">Loading releases…</div></div><div class="rel-panel" id="rel-shield" role="tabpanel" aria-labelledby="rtab-shield" hidden><h3>Elchi Shield</h3><p>elchi-shield, the Envoy ext_proc API-security / WAF sidecar. Installed alongside elchi-client; this is the standalone binary.</p><div class="rel-list" data-key="elchi_shield_releases" data-kind="shield">Loading releases…</div></div><div class="rel-panel" id="rel-crs" role="tabpanel" aria-labelledby="rtab-crs" hidden><h3>CRS Bundles</h3><p>OWASP Core Rule Set bundles for Shield, with the Shield versions each bundle was tested against.</p><div class="rel-list" data-key="crs_releases" data-kind="crs">Loading releases…</div></div><div class="rel-panel" id="rel-os" role="tabpanel" aria-labelledby="rtab-os" hidden><h3>Elchi OS</h3><p>The Elchi Load Balancer Appliance as a ready-to-run image. <code>.iso</code> installs on bare metal and any hypervisor (BIOS or UEFI), <code>.ova</code> is for VMware, <code>.qcow2</code> for KVM and Proxmox; <code>.update.tar</code> is the signed in-place upgrade bundle, applied with <code>system upgrade</code> on the console. New releases download from <code>download.elchi.io</code>: allow it on port 443, next to <code>archive.elchi.io</code>, for appliances behind a firewall. The proxy is not bundled: install it onto the appliance from the Elchi UI. Verify downloads with <code>SHA256SUMS.asc</code> and the <a href="elchi-release-signing.asc">signing key</a>, fingerprint <code>D822 FA7D 843D 531B 0BB7 2517 E0CD 8557 2DDF 1ACE</code>.</p><div class="rel-list" data-key="elchi_os_releases" data-kind="os">Loading releases…</div></div><div class="rel-panel" id="rel-collector" role="tabpanel" aria-labelledby="rtab-collector" hidden><h3>Elchi Collector</h3><p>elchi-collector ingests the Envoy access-log (ALS) gRPC stream into ClickHouse and MongoDB.</p><div class="rel-list" data-key="elchi_collector_releases" data-kind="collector">Loading releases…</div></div><div class="rel-panel" id="rel-gslb" role="tabpanel" aria-labelledby="rtab-gslb" hidden><h3>Elchi GSLB</h3><p>CoreDNS with the Elchi GSLB plugin: DNS answers from an in-memory snapshot, updated by webhook.</p><div class="rel-list" data-key="elchi_gslb_releases" data-kind="gslb">Loading releases…</div></div><div class="rel-panel" id="rel-aigateway" role="tabpanel" aria-labelledby="rtab-aigateway" hidden><h3>Elchi AI Gateway</h3><p>elchi-ai-gateway, the LLM gateway supervisor sidecar. It manages the upstream Envoy AI Gateway ext_proc (model routing, provider auth, token usage) on client VMs.</p><div class="rel-list" data-key="elchi_ai_gateway_releases" data-kind="aigateway">Loading releases…</div><h4 class="rel-sub">AI Gateway ExtProc</h4><p>The upstream envoyproxy/ai-gateway extproc engine, built from the pinned tag. The elchi-ai-gateway supervisor downloads it at runtime through this index.</p><div class="rel-list" data-key="ai_gateway_extproc_releases">Loading releases…</div></div><div class="rel-panel" id="rel-coraza" role="tabpanel" aria-labelledby="rtab-coraza" hidden><h3>Coraza WASM</h3><p>Coraza web application firewall, compiled as a proxy-wasm module.</p><div class="rel-list" data-key="coroza_releases" data-kind="coraza">Loading releases…</div></div><div class="rel-panel" id="rel-envoy" role="tabpanel" aria-labelledby="rtab-envoy" hidden><h3>Envoy</h3><p>Envoy proxy binaries for Linux amd64 and arm64.</p><div class="rel-list" data-key="releases" data-kind="envoy">Loading releases…</div></div></div>
 </section>
 
 <section id="verify" class="verify" aria-labelledby="verify-title">
@@ -2314,10 +2314,13 @@ sha256sum -c SHA256SUMS --ignore-missing</div>
         });
 
         // Deep links: #bare-metal opens that path; #bare-metal-port-atlas opens
-        // its path, then lands on the section.
+        // its path, then lands on the section. #elchi-os-0.9.0 opens the Elchi OS
+        // images at that release; #elchi-os opens them at the newest one.
         function fromHash() {
             const h = decodeURIComponent(location.hash.slice(1));
             if (!h) return;
+            const os = h.match(/^elchi-os(?:-v?(\d.*))?$/);
+            if (os) { goToOs(os[1]); return; }
             if (ROUTES[h]) { goToPath(h, false); return; }
             const target = document.getElementById(h);
             const panel = target && target.closest('.path-panel');
@@ -2328,7 +2331,12 @@ sha256sum -c SHA256SUMS --ignore-missing</div>
                 requestAnimationFrame(() => target.scrollIntoView());
             }
         }
-        fromHash();
+        // The releases are drawn after index.json has arrived, so this runs again then.
+        function goToOs(version) {
+            document.getElementById('rtab-os').click();
+            const at = (version && document.getElementById('rel-os-' + version)) || document.getElementById('rel-os');
+            requestAnimationFrame(() => at.scrollIntoView());
+        }
         window.addEventListener('hashchange', fromHash);
 
         // The route line appears once the signs have scrolled away and the
@@ -2345,6 +2353,7 @@ sha256sum -c SHA256SUMS --ignore-missing</div>
 
         // ---- releases --------------------------------------------------------
         tabs(document.querySelector('#releases .segs'));
+        fromHash();
 
         // index.json is first-party, but only https links ever become hrefs.
         function safeUrl(u) { return /^https:\/\//.test(String(u || '')) ? u : '#'; }
@@ -2383,7 +2392,7 @@ sha256sum -c SHA256SUMS --ignore-missing</div>
                         <td class="rel-dl"><a class="dl" href="${esc(safeUrl(item.download_url))}"><span class="dl-mark" aria-hidden="true">${DOWN}</span>Download</a></td>
                     </tr>`;
                 }).join('');
-                return `<div class="rel">
+                return `<div class="rel" id="rel-${esc(kind)}-${esc(String(release.version).replace(/^v/, ''))}">
                     <div class="rel-head">
                         <span class="rel-version">${esc(release.version)}</span>
                         ${i === 0 ? '<span class="rel-latest">latest</span>' : ''}
@@ -2568,6 +2577,7 @@ sha256sum -c SHA256SUMS --ignore-missing</div>
                 });
                 updateInstallSection(data.install_script_releases);
                 fillLatest(data);
+                if (location.hash.startsWith('#elchi-os')) fromHash();
             })
             .catch(error => {
                 document.querySelectorAll('.rel-list').forEach(el => {

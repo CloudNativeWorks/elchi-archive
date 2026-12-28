@@ -6,7 +6,7 @@
 #
 # Typical use:
 #
-#   curl -fsSL https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/docker/get.sh \
+#   curl -fsSL https://download.elchi.io/docker/get.sh \
 #     | sudo bash -s -- --main-address=elchi.example.com
 #
 #   # offline / air-gapped:

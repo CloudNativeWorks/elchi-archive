@@ -38,6 +38,7 @@ ui::install() {
       # works even though CloudNativeWorks/elchi is private. Re-tagged
       # elchi-ui-<v>; the asset keeps its upstream name.
       local url="https://github.com/CloudNativeWorks/elchi-archive/releases/download/elchi-ui-${v}/elchi-dist-${v}.tar.gz"
+      url=$(binary::mirror "$url")
       log::info "downloading UI bundle ${v}"
       retry 3 5 curl -fL --retry 3 --retry-delay 2 -o "${tmp}/elchi-dist.tar.gz" "$url" \
         || { rm -rf "$tmp"; die "UI bundle download failed: $url"; }

@@ -10,6 +10,34 @@
 # moves the binary to its final path (`<out>.new` → `mv` so a partial
 # download never appears as the live binary).
 
+# binary::mirror <github-release-url> — the address to download from:
+# https://download.elchi.io when it has that version (the newest releases and
+# all later ones, tools/r2-sync.py), else the GitHub address as it is (older
+# versions, addresses that are not elchi-archive's).
+binary::mirror() {
+  local url=$1 path tag asset
+  local archive=https://github.com/CloudNativeWorks/elchi-archive/releases/download/
+  case "$url" in
+    "$archive"*) ;;
+    *) printf '%s' "$url"; return 0 ;;
+  esac
+  path=${url#"$archive"}; tag=${path%%/*}; asset=${path#*/}
+  case "$tag" in
+    elchi-backend-v*)   path=backend/${tag#elchi-backend-v} ;;
+    elchi-ui-v*)        path=ui/${tag#elchi-ui-v} ;;
+    elchi-collector-v*) path=collector/${tag#elchi-collector-v} ;;
+    elchi-gslb-v*)      path=gslb/${tag#elchi-gslb-v} ;;
+    v[0-9]*)            path=envoy/${tag#v} ;;
+    *) printf '%s' "$url"; return 0 ;;
+  esac
+  # The checksum is uploaded after its file: with it, the file is there.
+  if curl -fsSIL --retry 2 --connect-timeout 10 --max-time 30 -o /dev/null \
+      "https://download.elchi.io/${path}/${asset}.sha256" 2>/dev/null; then
+    url=https://download.elchi.io/${path}/${asset}
+  fi
+  printf '%s' "$url"
+}
+
 # binary::download_and_verify <url> <sha256-url> <dest>
 # `sha256-url` is fetched and grepped for the basename; the format
 # expected is "<hex>  <filename>" (sha256sum's standard output).
@@ -20,6 +48,9 @@
 # Helm's `pullPolicy: Always` semantics for CI / publish-overwrite cases).
 binary::download_and_verify() {
   local url=$1 sha_url=$2 dest=$3
+  if [ "$sha_url" = "${url}.sha256" ]; then
+    url=$(binary::mirror "$url"); sha_url=${url}.sha256
+  fi
 
   # Fast-skip: existing binary's sha matches what's published.
   if [ "${ELCHI_FORCE_REDOWNLOAD:-0}" != "1" ] && [ -x "$dest" ]; then

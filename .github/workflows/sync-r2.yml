@@ -1,0 +1,201 @@
+name: Sync downloads to R2
+
+# Copies the newest release of every index.json list to our own download host,
+# https://download.elchi.io (the R2 bucket elchi-downloads), and points
+# index.json at it. Releases older than the first run keep their GitHub address.
+#
+# It also copies the get.sh of deploy/{standalone,docker,client}, the scripts
+# the install commands on the download page and in the docs start with.
+#
+# It runs after every workflow that publishes a release, when a get.sh or the
+# sync itself changes, once a day for what a run missed, and by hand. Only what is missing is copied. The release itself
+# never waits for this: it is published with its GitHub address first, and a
+# copy that fails leaves that address in place and turns THIS run red. Running
+# it again finishes the copy.
+#
+# Nothing in the bucket is deleted or replaced by other content; the rules are
+# in tools/r2-sync.py.
+#
+# Needs the organization secrets R2_ACCOUNT_ID, ELCHI_R2_ACCESS_KEY_ID and
+# ELCHI_R2_SECRET_ACCESS_KEY (a token that may write this bucket only).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/*/get.sh'
+      - 'tools/r2-sync.py'
+      - '.github/workflows/sync-r2.yml'
+  workflow_run:
+    # Names, not file names: a workflow that is renamed must be renamed here.
+    workflows:
+      - Build Coraza WASM
+      - Build CRS bundle
+      - Build Elchi AI Gateway
+      - Download Elchi Backend
+      - Download Elchi Client
+      - Download Elchi Collector
+      - Download Elchi GSLB
+      - Download Elchi OS
+      - Download Elchi UI
+      - Download Envoy Binary
+      - Publish Install Script
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      list:
+        description: 'Component (index.json list); "all" copies the newest release of each'
+        type: choice
+        default: all
+        options:
+          - all
+          - elchi_os_releases
+          - releases
+          - backend_releases
+          - ui_releases
+          - elchi_client_releases
+          - elchi_shield_releases
+          - elchi_collector_releases
+          - elchi_gslb_releases
+          - elchi_ai_gateway_releases
+          - ai_gateway_extproc_releases
+          - coroza_releases
+          - crs_releases
+          - install_script_releases
+      version:
+        description: 'One version of that component (e.g. v1.0.0); empty: the newest'
+        type: string
+        default: ''
+      full_verify:
+        description: 'Download and compare also the files that are there already'
+        type: boolean
+        default: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+# Its own group, not "elchi-archive-publish": GitHub keeps one waiting run per
+# group and cancels the one before it, so a sync could cancel a waiting release.
+concurrency:
+  group: "elchi-archive-r2"
+  cancel-in-progress: false
+
+jobs:
+  # One job on purpose: "Re-run failed jobs" then repeats the copy, too.
+  sync:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          ref: main
+
+      # First, and on its own: it takes seconds, and a release that fails below
+      # does not hold it back.
+      - name: Copy the get.sh scripts
+        id: scripts
+        timeout-minutes: 15
+        continue-on-error: true
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.ELCHI_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.ELCHI_R2_SECRET_ACCESS_KEY }}
+        run: python3 tools/r2-sync.py scripts
+
+      - name: Copy what is missing and verify it from the public address
+        id: sync
+        timeout-minutes: 150
+        # The releases that did succeed are still written to index.json below;
+        # the last step turns the run red.
+        continue-on-error: true
+        env:
+          LIST: ${{ inputs.list }}
+          VERSION: ${{ inputs.version }}
+          FULL: ${{ inputs.full_verify }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.ELCHI_R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.ELCHI_R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          args=(--done "$RUNNER_TEMP/r2-done.json")
+          [[ -z $LIST || $LIST == all ]] || args+=(--key "$LIST")
+          [[ -z $VERSION ]] || args+=(--version "$VERSION")
+          [[ $FULL != true ]] || args+=(--full-verify)
+          python3 tools/r2-sync.py sync "${args[@]}"
+
+      - name: Point index.json at download.elchi.io
+        run: |
+          set -euo pipefail
+          DONE="$RUNNER_TEMP/r2-done.json"
+          [[ -s $DONE ]] || { echo "nothing was finished"; exit 0; }
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          # A release may be published while this runs: the change is applied
+          # again on the branch tip, never rebased (index.json conflicts).
+          for i in 1 2 3 4 5; do
+            git fetch -q origin main
+            git reset -q --hard origin/main
+            python3 tools/r2-sync.py switch --done "$DONE"
+            python3 tools/index-upsert.py --check
+            git add index.json
+            if git diff --cached --quiet; then echo "index.json is up to date"; exit 0; fi
+            git commit -q -m "Serve the newest releases from download.elchi.io"
+            git push origin HEAD:main && exit 0
+            echo "Push rejected (attempt $i/5), applying it again on the new tip..."
+            sleep $((RANDOM % 5 + 1))
+          done
+          echo "::error::could not push index.json after 5 attempts" >&2
+          exit 1
+
+      # Compared with the live file, not with this run's commit: a run whose
+      # deploy failed is then made good by the next one.
+      - name: Is the published index.json this one?
+        id: live
+        run: |
+          set -euo pipefail
+          if curl -fsSL --retry 3 --max-time 60 -o "$RUNNER_TEMP/live.json" "https://archive.elchi.io/index.json?run=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            && cmp -s "$RUNNER_TEMP/live.json" index.json; then
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Sign index.json
+        if: steps.live.outputs.deploy == 'true'
+        uses: ./.github/actions/sign-index
+        with:
+          gpg_private_key: ${{ secrets.GPG_PRIVATE_KEY }}
+          gpg_passphrase: ${{ secrets.GPG_PASSPHRASE }}
+
+      - name: Setup Pages
+        if: steps.live.outputs.deploy == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload to GitHub Pages
+        if: steps.live.outputs.deploy == 'true'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: '.'
+          name: github-pages-${{ github.run_attempt }}
+
+      - name: Deploy to GitHub Pages
+        if: steps.live.outputs.deploy == 'true'
+        uses: actions/deploy-pages@v5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+
+      - name: Report a copy that failed
+        if: steps.sync.outcome != 'success' || steps.scripts.outcome != 'success'
+        run: |
+          echo "::error::Not everything was copied to download.elchi.io (see the two 'Copy' steps). A release that failed keeps its GitHub address in index.json and stays installable. Fix the cause and run this workflow again; a file that differs from the published one needs a new version number."
+          exit 1

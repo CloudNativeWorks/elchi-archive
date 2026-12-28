@@ -88,7 +88,7 @@ it, and exec's `install.sh` with the args you forwarded. Pin to a
 specific revision with `--ref=<sha-or-tag>` if you want reproducible runs.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+curl -fsSL https://download.elchi.io/standalone/get.sh \
   | sudo bash -s -- \
       --nodes=10.0.0.10,10.0.0.11,10.0.0.12 \
       --ssh-user=ubuntu --ssh-key=/root/.ssh/cluster_key \
@@ -443,7 +443,7 @@ sudo bash deploy/standalone/upgrade.sh --ui-version=v1.11.0 --upgrade-os
 `get.sh` accepts `--upgrade` and forwards everything to `upgrade.sh`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/standalone/get.sh \
+curl -fsSL https://download.elchi.io/standalone/get.sh \
   | sudo bash -s -- --upgrade \
       --ui-version=v1.11.0 \
       --backend-version=elchi-v2.1.0-v0.15.0-envoy1.39.4

@@ -10,7 +10,7 @@
 #
 # Typical use (always the newest published client):
 #
-#   curl -fsSL https://raw.githubusercontent.com/CloudNativeWorks/elchi-archive/main/deploy/client/get.sh \
+#   curl -fsSL https://download.elchi.io/client/get.sh \
 #     | sudo bash -s -- \
 #         --name=web-server-01 \
 #         --host=backend.example.com \
@@ -24,9 +24,8 @@
 # to see its options.
 #
 # What this script does:
-#   1. Resolves the newest `elchi-client-*` release of elchi-archive (or the
-#      one asked for) from the PUBLIC releases API.
-#   2. Downloads elchi-install.sh from that release.
+#   1. Resolves the newest client release (or the one asked for) in index.json.
+#   2. Downloads elchi-install.sh from the address index.json gives for it.
 #   3. Verifies its sha256 against index.json when a checksum is published.
 #   4. exec's it with every remaining argument forwarded.
 #
@@ -56,62 +55,65 @@ done
 command -v curl >/dev/null 2>&1 || {
   printf '[ERR] curl is required to bootstrap the installer\n' >&2; exit 1; }
 
-# ---- 1. which release ---------------------------------------------------------
-# The archive tags a client release `elchi-client-<version>`. The releases API
-# lists newest first, so the first matching tag is the newest publish. Parsed
-# with grep/sed on purpose: a minimal cloud image has neither jq nor python3.
-if [ -n "$CLIENT_VERSION" ]; then
-  case "$CLIENT_VERSION" in v*) : ;; *) CLIENT_VERSION="v${CLIENT_VERSION}" ;; esac
-  TAG="elchi-client-${CLIENT_VERSION}"
-else
-  printf '[INFO] resolving the newest published elchi-client release\n'
-  TAG=$(curl -fsSL --retry 3 --retry-delay 2 \
-          "https://api.github.com/repos/${ELCHI_REPO}/releases?per_page=100" 2>/dev/null \
-        | grep '"tag_name":' \
-        | sed -E 's/.*"(elchi-client-[^"]+)".*/\1/' \
-        | grep '^elchi-client-' \
-        | head -n1 || true)
-  [ -n "${TAG:-}" ] || {
-    printf '[ERR] could not resolve a client release from %s\n' "$ELCHI_REPO" >&2
-    printf '      pass --client-version=vX.Y.Z to pin one explicitly.\n' >&2
-    exit 1; }
-  CLIENT_VERSION=${TAG#elchi-client-}
-fi
-printf '[INFO] elchi-client %s\n' "$CLIENT_VERSION"
-
 WORKDIR=$(mktemp -d)
 trap 'rm -rf "$WORKDIR"' EXIT
 SCRIPT="${WORKDIR}/elchi-install.sh"
-URL="https://github.com/${ELCHI_REPO}/releases/download/${TAG}/elchi-install.sh"
+INDEX="${WORKDIR}/index.json"
+curl -fsSL --retry 3 --retry-delay 2 -o "$INDEX" "$ELCHI_INDEX_URL" 2>/dev/null || : > "$INDEX"
+
+# from_index <field> [version]: a field of elchi-install.sh in that version's
+# entry of index.json (its list is newest first: without a version, the first
+# entry), or with <field> "version" the entry's version. Parsed with awk on
+# purpose: a minimal cloud image has neither jq nor python3.
+from_index() {
+  awk -v field="\"$1\":" -v ver="${2:-}" '
+    function value(s) { sub(/^[^:]*: *"/, "", s); sub(/".*$/, "", s); return s }
+    /"elchi_client_releases"/ { inkey = 1 }
+    inkey && /"version":/ {
+      if (ver == "") ver = value($0)
+      inver = (value($0) == ver); infile = 0
+      if (inver && field == "\"version\":") { print ver; exit }
+    }
+    inkey && inver && /"name":/ { infile = (value($0) == "elchi-install.sh") }
+    inkey && inver && infile && index($0, field) { print value($0); exit }
+    inkey && /^  \]/ { exit }
+  ' "$INDEX"
+}
+
+# ---- 1. which release ---------------------------------------------------------
+if [ -n "$CLIENT_VERSION" ]; then
+  case "$CLIENT_VERSION" in v*) : ;; *) CLIENT_VERSION="v${CLIENT_VERSION}" ;; esac
+else
+  printf '[INFO] resolving the newest published elchi-client release\n'
+  CLIENT_VERSION=$(from_index version)
+  [ -n "$CLIENT_VERSION" ] || {
+    printf '[ERR] could not resolve a client release from %s\n' "$ELCHI_INDEX_URL" >&2
+    printf '      pass --client-version=vX.Y.Z to pin one explicitly.\n' >&2
+    exit 1; }
+fi
+printf '[INFO] elchi-client %s\n' "$CLIENT_VERSION"
 
 # ---- 2. download --------------------------------------------------------------
+# The index knows where each release is (download.elchi.io, or GitHub for an
+# older one). A version it does not list may still be a GitHub release.
+URL=$(from_index download_url "$CLIENT_VERSION")
+case "$URL" in
+  https://*) ;;
+  *) URL="https://github.com/${ELCHI_REPO}/releases/download/elchi-client-${CLIENT_VERSION}/elchi-install.sh" ;;
+esac
 printf '[INFO] downloading %s\n' "$URL"
 curl -fsSL --retry 3 --retry-delay 2 -o "$SCRIPT" "$URL" || {
   printf '[ERR] failed to fetch the installer for %s\n' "$CLIENT_VERSION" >&2
-  printf '      check https://github.com/%s/releases for published versions.\n' "$ELCHI_REPO" >&2
+  printf '      see https://archive.elchi.io for the published versions.\n' >&2
   exit 1; }
 [ -s "$SCRIPT" ] || { printf '[ERR] the downloaded installer is empty\n' >&2; exit 1; }
 
 # ---- 3. verify ----------------------------------------------------------------
-# index.json carries a sha256 for every published file. Pull the one that
-# belongs to THIS version's elchi-install.sh: find the release block by its
-# version line, then the first sha256 that follows the installer's name.
 verify_sha256() {
   local want have
   command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || {
     printf '[WARN] no sha256 tool on this host — skipping checksum verification\n' >&2; return 0; }
-  want=$(curl -fsSL --retry 2 "$ELCHI_INDEX_URL" 2>/dev/null | awk -v ver="\"$CLIENT_VERSION\"" '
-    # elchi_client_releases is one array of release objects; walk it and keep
-    # only the block whose "version" matches, then take the sha256 that comes
-    # after the installer file name inside that block.
-    /"elchi_client_releases"/ { inkey = 1 }
-    inkey && /"version":/      { inver = index($0, ver) > 0 }
-    inkey && inver && /"name": *"elchi-install\.sh"/ { infile = 1 }
-    inkey && infile && /"sha256":/ {
-      gsub(/.*"sha256": *"/, ""); gsub(/".*/, ""); print; exit
-    }
-    inkey && /^  \]/ { inkey = 0 }
-  ') || true
+  want=$(from_index sha256 "$CLIENT_VERSION")
   if [ -z "${want:-}" ]; then
     printf '[WARN] no published checksum for %s — continuing (download was over TLS)\n' "$CLIENT_VERSION" >&2
     return 0
